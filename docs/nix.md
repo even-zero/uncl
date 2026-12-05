@@ -34,15 +34,18 @@ With a NixOS or home-manager configuration and flakes enabled:
 }
 ```
 
-Without flakes:
+Without flakes (pass `pkgs` from your pinned nixpkgs; without channels,
+`import (builtins.fetchTarball ".../nixpkgs/archive/<rev>.tar.gz") { }` works):
 
 ```nix
-{ pkgs ? import <nixpkgs> { } }:
+{ pkgs }:
 let
   uncl = pkgs.callPackage (builtins.fetchTarball {
     url = "https://github.com/even-zero/uncl/archive/v0.1.16.tar.gz";
-    sha256 = "<see scripts/check-nix.sh --update>";
-  }) { };
+    # same value as `src.hash` in nix/package.nix: a GitHub tarball has its
+    # single top-level directory stripped before hashing
+    sha256 = "sha256-3fgbpQ/QyhnbtK+al+zKIkj3zByWM4X5gMiVyu2XSh0=";
+  } + "/nix/package.nix") { };
 in
 pkgs.mkShell { packages = [ uncl ]; }
 ```
