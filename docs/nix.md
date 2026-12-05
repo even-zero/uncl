@@ -17,7 +17,9 @@ nix build .#uncl && ./result/bin/uncl --version
 ```
 
 The flake builds the same derivation as nixpkgs, on `x86_64-linux`,
-`aarch64-linux` and `aarch64-darwin`. `x86_64-darwin` is left out on purpose:
+`aarch64-linux` and `aarch64-darwin`. Both Linux architectures are built in CI
+(`.github/workflows/nix.yml`); the Darwin output is evaluated, and the same
+derivation builds there the x86_64 release archive already is. `x86_64-darwin` is left out on purpose:
 current nixpkgs dropped Intel macOS support (the prebuilt release archive is
 still there for those machines).
 
