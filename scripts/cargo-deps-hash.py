@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """The `cargoHash` of nix/package.nix, computed from Cargo.lock and the crates.
 
-    scripts/cargo-deps-hash.py <Cargo.lock> <derivation name> [--cache DIR]
+    scripts/cargo-deps-hash.py <Cargo.lock> [--cache DIR]
 
 `cargoHash` is the hash of what `buildRustPackage` vendors before it builds, and
 Nix needs the hash *before* it runs anything. A wrong one fails a nixpkgs review
@@ -18,8 +18,8 @@ How the value is made (nixpkgs `fetch-cargo-vendor-util.py`, as of 2025-12):
 2. `cargo vendor` over that staging tree, then the result is what `cargoHash`
    hashes: the vendor directory, recursively.
 
-So the digest below is one NAR over the *staging* tree, named the way Nix names
-a fixed-output derivation. It needs the crate tarballs themselves — the bytes
+So the digest below is one NAR over that *staging* tree, rendered the way an
+SRI attribute spells it. It needs the crate tarballs themselves — their bytes
 are part of the hash — but no Nix and no cargo. Git dependencies cannot be
 expressed from a lockfile checksum; the script refuses them and a real Nix
 build is the only answer.
@@ -104,9 +104,9 @@ def crate_tarball(name, version, checksum, cache):
 
 
 def main(argv):
-    if len(argv) < 3:
-        sys.exit(f"usage: {argv[0]} <Cargo.lock> <derivation name> [--cache DIR]")
-    lockfile, name = argv[1], argv[2]
+    if len(argv) < 2:
+        sys.exit(f"usage: {argv[0]} <Cargo.lock> [--cache DIR]")
+    lockfile = argv[1]
     # Default cache: $XDG_CACHE_HOME/uncl-crates — the same path
     # scripts/check-nix.sh looks at to decide whether a re-hash is cheap.
     cache = (
@@ -138,14 +138,22 @@ def main(argv):
         tarballs[f"{pkg['name']}-{pkg['version']}.tar.gz"] = crate_tarball(
             pkg["name"], pkg["version"], pkg["checksum"], cache
         )
+
+    # All crates-io crates sit flat in `tarballs/`; a crate from another
+    # registry would need `tarballs/registry-<n>/`, which this script does not
+    # model (the lockfile has no such crate today, and it exits above if one
+    # appears: only the two crates-io spellings are in REGISTRIES).
     staging["tarballs"] = {k: ("file", v, False) for k, v in tarballs.items()}
 
-    # Nix's fixed-output hash: the NAR digest, tagged with the derivation name.
-    # That is the whole value: an outputHash is the *inner* digest, and tagging
-    # it with the name is how the historical sha256 output hashes were built;
-    # a fixed-output derivation pinned with a "sha256-<base64>" SRI string is
-    # the plain NAR digest. Printing the inner digest keeps the obvious reading.
-    print("sha256-" + base64.b64encode(hashlib.sha256(nar_of_tree(staging)).digest()).decode())
+    nar = nar_of_tree(staging)
+    inner = hashlib.sha256(nar).digest()
+
+    # The pinned value is the NAR digest as Nix's SRI spelling renders it
+    # (base64), not the older name-tagged sha256 output hash — and definitely
+    # not that digest in hex, which is what a build reports in an error and
+    # what a person is tempted to paste into an attribute (it is rejected:
+    # "invalid SRI hash ... length 48 != expected length 32").
+    print("sha256-" + base64.b64encode(inner).decode())
 
 
 if __name__ == "__main__":

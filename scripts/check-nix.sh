@@ -91,7 +91,7 @@ else
   # Only recompute it when the crate tarballs are already cached: checking a pin
   # must never download 80 crates.
   if [[ -d "${XDG_CACHE_HOME:-$HOME/.cache}/uncl-crates/tarballs" ]]; then
-    if actual_cargo="$(python3 scripts/cargo-deps-hash.py Cargo.lock "$pname" 2>/dev/null)" &&
+    if actual_cargo="$(python3 scripts/cargo-deps-hash.py Cargo.lock 2>/dev/null)" &&
        [[ "$(digest_of "$actual_cargo")" != "$(digest_of "$cargo_hash")" ]]; then
       die "cargoHash is stale for this Cargo.lock: $pkg has $cargo_hash, the lockfile gives $actual_cargo
   (a dependency change; scripts/check-nix.sh --update-version <version> rewrites it)"
@@ -129,7 +129,7 @@ update_version() { # <new version>
   # tarballs (their bytes are part of the hash); the details are in
   # scripts/cargo-deps-hash.py. `cargo vendor` cannot stand in for it: it
   # unpacks, and the fetcher's staging tree is an archive of the tarballs.
-  cargo_hash="$(python3 scripts/cargo-deps-hash.py Cargo.lock "$pname")"
+  cargo_hash="$(python3 scripts/cargo-deps-hash.py Cargo.lock)"
   sed -i -E "s|^  cargoHash = \"sha256-[^\"]*\";\$|  cargoHash = \"$cargo_hash\";|" "$pkg"
   echo "check-nix: cargoHash = $cargo_hash"
   echo "check-nix: pins are ready; a real nix build is the only proof that nix agrees"
