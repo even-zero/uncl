@@ -23,7 +23,12 @@
         uncl = self.packages.${system}.default;
       });
 
+      # `nix fmt`: the same formatter CI checks with.
       formatter = forAllSystems (system: nixpkgs.legacyPackages.${system}.nixfmt);
+
+      # A dev shell would be `cargo` + `python3` + `curl`; the readme already
+      # asks for a Rust toolchain and the scripts only need python3 and curl,
+      # so there is none on purpose.
     };
 
   # one pinned nixpkgs for every platform in `systems`

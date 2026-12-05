@@ -1,46 +1,54 @@
 #!/usr/bin/env bash
 # Print a nixpkgs pull request body that matches the current checkout, so the
-# package version, hash, and links in the text never drift from nix/package.nix.
+# package version and links in the text never drift from nix/package.nix.
 #
 #   scripts/nixpkgs-pr-body.sh > body.md
 #
-# The "Things done" section starts with the boxes unticked: they are a record of
-# what *you* ran (nix build, nix run, nixpkgs-review), and only the person
-# submitting the PR can tick them truthfully.
+# With NIXPKGS_MAINTAINER set, the body mentions the maintainer commit that
+# scripts/prepare-nixpkgs-pr.sh adds alongside the package.
+#
+# The "Things done" boxes start unticked: they record what *you* ran (nix build,
+# nix run, nixpkgs-review), and only the person opening the PR can tick them
+# truthfully.
 set -euo pipefail
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$root"
 
 version="$(sed -n 's/^  version = "\(.*\)";$/\1/p' nix/package.nix)"
-src_hash="$(sed -n 's/^    hash = "\(sha256-[^"]*\)";$/\1/p' nix/package.nix)"
 maintainer="${NIXPKGS_MAINTAINER:-}"
 
-if [[ -z "$version" || -z "$src_hash" ]]; then
-  echo "could not read version/hash from nix/package.nix" >&2
+if [[ -z "$version" ]]; then
+  echo "could not read the version from nix/package.nix" >&2
   exit 1
 fi
 
+maintainer_line=""
+if [[ -n "$maintainer" ]]; then
+  maintainer_line="- \`maintainers/maintainer-list.nix\`: add \`$maintainer\` (its own commit, \`maintainers: add $maintainer\`)"$'\n'
+fi
+
 cat <<EOF
-uncl is a terminal "monoplexer": one floating terminal window that is toggled
-with a single key, instead of a full multiplexer with sessions, panes, and a
-config language. This adds it to nixpkgs so it can be installed from NixOS,
-nix-darwin, or any nix profile.
+uncl is a terminal "monoplexer": one floating terminal window, toggled with a
+single key, instead of a full multiplexer with sessions, panes and a config
+language. This adds it to nixpkgs so it can be installed from NixOS, nix-darwin
+or any nix profile.
 
-Upstream: https://github.com/even-zero/uncl (version $version, MIT, also
-published on crates.io)
+Upstream is https://github.com/even-zero/uncl, version $version, MIT, also
+published on crates.io.
 
-The package is built from the release tag with \`rustPlatform.buildRustPackage\`;
-cargo's test suite runs in the sandbox during the build and passes. A matching
-\`nix/package.nix\` lives in the upstream repository together with a flake, so
-\`nix run github:even-zero/uncl\` works too. Both files are kept identical by
-\`scripts/prepare-nixpkgs-pr.sh\`, and \`scripts/check-nix.sh\` fails CI if the
-source hash or version drifts from the tag.
+The package builds the release tag with \`rustPlatform.buildRustPackage\`; the
+crate's test suite runs in the sandbox during the build. The same
+\`nix/package.nix\` lives in the upstream repository next to a flake, so
+\`nix run github:even-zero/uncl\` builds this derivation; the two copies are kept
+identical, and upstream CI fails if a hash, the lockfile or the version drifts
+from the tag. uncl shells out to \`xdg-open\` (links) and to \`wl-copy\`,
+\`xclip\` or \`xsel\` (clipboard) at runtime, so the wrapper puts those on its
+\`PATH\`; nothing runs until a link is clicked or the clipboard is used.
 
 Files added:
 - \`pkgs/by-name/un/uncl/package.nix\`
-${maintainer:+- \`maintainers/maintainer-list.nix\`: add \`$maintainer\` (separate commit, "maintainers: add $maintainer")}
-
+${maintainer_line}
 \`\`\`console
 \$ nix-build -A uncl
 \$ ./result/bin/uncl --version

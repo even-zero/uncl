@@ -21,6 +21,8 @@ on:
       - flake.nix
       - flake.lock
       - scripts/check-nix.sh
+      - scripts/nar-hash.py
+      - scripts/cargo-deps-hash.py
       - .github/workflows/nix.yml
   workflow_dispatch:
     inputs:

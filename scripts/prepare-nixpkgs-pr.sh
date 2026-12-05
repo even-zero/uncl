@@ -4,6 +4,13 @@
 #   scripts/prepare-nixpkgs-pr.sh --fork <your-github-user> [--dir ../nixpkgs]
 #                                 [--maintainer surajsharma]
 #
+# The nixpkgs package is nix/package.nix, byte for byte, built from the release
+# tag whose version it declares. It ships with `maintainers = [ ];` — the
+# maintainer commit is only made when that line names the handle, because an
+# entry nobody references is rejected by nixpkgs-vet. Add the handle in
+# nix/package.nix first (with the author's GitHub id, 5298624 for surajsharma),
+# then run this. Nothing is pushed for you.
+#
 # It clones (or reuses) your nixpkgs fork at ../nixpkgs, syncs it with upstream
 # master, copies nix/package.nix to pkgs/by-name/un/uncl/package.nix, optionally
 # registers you in maintainers/maintainer-list.nix (only if the package's meta
