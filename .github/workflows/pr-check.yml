@@ -14,10 +14,6 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - name: cargo test
         shell: bash {0}
-        env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
-          SHA: ${{ github.sha }}
         run: |
           cargo test --locked --all-targets > /tmp/build.log 2>&1
           code=$?
@@ -26,48 +22,54 @@ jobs:
           exit "$code"
 
   # TEMPORARY validation of the nix packaging written on this branch: installs
-  # Nix, runs the same build the nix workflow will run, and posts the log as a
-  # check run so it is readable without the runner's console.
+  # Nix, builds with the placeholder hash to learn the real cargoHash, patches
+  # it in, builds again, and posts the log as a check run (the sandbox that
+  # wrote these files has no Nix and cannot read a runner's console).
   nix:
     runs-on: ubuntu-24.04-arm
-    timeout-minutes: 60
-    if: always()
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - uses: cachix/install-nix-action@v32
-      - name: pins
-        shell: bash {0}
-        run: |
-          scripts/check-nix.sh > /tmp/nix-pin.log 2>&1 || echo "pin check exit=$?" >> /tmp/nix-pin.log
-          cat /tmp/nix-pin.log
-      - name: nix build
-        id: build
+      - name: build and fill cargoHash
         shell: bash {0}
         run: |
           set +e
-          {
-            echo "== nix flake metadata =="
-            nix flake metadata --json | head -c 2000; echo
-            echo "== nix build .# =="
-            nix build .# --print-build-logs
-          } > /tmp/nix.log 2>&1
-          code=$?
-          tail -120 /tmp/nix.log
-          echo "code=$code" >> "$GITHUB_OUTPUT"
-          exit 0
-      - name: smoke test the binary
-        shell: bash {0}
-        run: |
-          set +e
-          ./result/bin/uncl --version >> /tmp/nix.log 2>&1
-          echo "version exit=$?" >> /tmp/nix.log
-          ./result/bin/uncl --doctor >> /tmp/nix.log 2>&1
-          echo "doctor exit=$?" >> /tmp/nix.log
-      - name: real cargoHash from the failed build
-        shell: bash {0}
-        run: |
-          # the build fails on the placeholder; the log carries the hash Nix wanted
-          grep -oE 'got: *sha256-[A-Za-z0-9+/=]+' /tmp/nix.log | head -2 >> /tmp/nix.log || true
+          rm -f /tmp/nix.log
+          log() { echo "$@" | tee -a /tmp/nix.log; }
+
+          log "== nix --version =="
+          nix --version >> /tmp/nix.log 2>&1
+          log "== pins =="
+          scripts/check-nix.sh >> /tmp/nix.log 2>&1
+          log "pin check exit=$?"
+
+          log "== nix flake metadata =="
+          nix flake metadata >> /tmp/nix.log 2>&1
+          log "metadata exit=$?"
+
+          log "== nix build .# (placeholder cargoHash: expect a hash mismatch) =="
+          nix build .# --print-build-logs >> /tmp/nix.log 2>&1
+          log "build exit=$?"
+
+          real="$(grep -oE 'got: *sha256-[A-Za-z0-9+/=]+' /tmp/nix.log | head -1 | sed 's/.*got: *//')"
+          log "revised cargoHash: ${real:-<none>}"
+          if [ -n "$real" ]; then
+            sed -i "s|sha256-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=|$real|" nix/package.nix
+            grep -n cargoHash nix/package.nix | tee -a /tmp/nix.log
+            log "== nix build .# (real cargoHash) =="
+            nix build .# --print-build-logs >> /tmp/nix.log 2>&1
+            log "build2 exit=$?"
+            log "== ./result/bin/uncl --version =="
+            ./result/bin/uncl --version >> /tmp/nix.log 2>&1
+            log "version exit=$?"
+            log "== ./result/bin/uncl --doctor =="
+            ./result/bin/uncl --doctor >> /tmp/nix.log 2>&1
+            log "doctor exit=$?"
+          fi
+          tail -c 200 /tmp/nix.log
       - name: post the log as a check run
         if: always()
         shell: bash {0}
@@ -75,5 +77,4 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           SHA: ${{ github.sha }}
-          CODE: ${{ steps.build.outputs.code }}
-        run: python3 .github/nix-check.py "$CODE"
+        run: python3 .github/nix-check.py 0

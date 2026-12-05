@@ -72,7 +72,10 @@ jobs:
           # free for public repositories; native arm64, no emulation
           - { system: aarch64-linux, os: ubuntu-24.04-arm }
     steps:
+      # a shallow clone makes `nix flake metadata` choke on a null revCount
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - uses: cachix/install-nix-action@v32
       - name: Build the flake's package
         run: nix build .# --print-build-logs
