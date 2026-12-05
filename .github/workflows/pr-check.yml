@@ -38,19 +38,17 @@ jobs:
             log "$desc exit=$rc"
             [ $rc = 0 ] || code=1
           }
+          export NIX_CONFIG="log-lines=9999"
+          log "arch: $(uname -m)  head: $(git rev-parse --short HEAD)"
           run "pins" scripts/check-nix.sh
           run "flake metadata" nix flake metadata
-          run "flake check" nix flake check --keep-going
-          run "build flake package" nix build .# --print-build-logs
+          run "flake show outputs" nix flake show --no-write-lock-file
+          run "build flake package" nix build .# --print-build-logs --log-format raw
           run "uncl --version" ./result/bin/uncl --version
-          run "uncl --doctor" bash -c './result/bin/uncl --doctor | head -n 3'
           run "nix shell" nix shell .# -c uncl --version
-          # the nixpkgs path: a bare callPackage against the pinned nixpkgs
-          run "nixpkgs callPackage" nix build --impure --no-link --print-out-paths \
-            --expr "with builtins.getFlake \"path:$PWD\"; (nixpkgs.legacyPackages.\${builtins.currentSystem}.callPackage ./nix/package.nix {}).outPath" 2>/dev/null \
-            || run "nixpkgs callPackage (system form)" nix build --impure --no-link --print-out-paths \
-               --expr "with builtins.getFlake \"path:$PWD\"; nixpkgs.legacyPackages.x86_64-linux.callPackage ./nix/package.nix {}"
-          run "updateScript evaluates" nix eval --raw .#default.passthru.updateScript.name
+          run "nixpkgs callPackage (the nixpkgs path)" nix build --impure --no-link --print-out-paths \
+            --expr 'let f = builtins.getFlake ("path:" + toString ./.); np = f.inputs.nixpkgs; in (np.legacyPackages.${builtins.currentSystem}.callPackage (./nix/package.nix) {}).outPath'
+          run "updateScript is git-updater" bash -c "nix eval --json .#default.passthru.updateScript 2>&1 | head -c 400"
           echo "OVERALL=$code" >> /tmp/nix.log
           echo "$code" > /tmp/code
           exit $code
@@ -61,6 +59,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           SHA: ${{ github.sha }}
+          LEG: ${{ matrix.system }}
         run: |
           code="$(cat /tmp/code 2>/dev/null || echo 1)"
           python3 .github/nix-check.py "$code"

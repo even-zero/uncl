@@ -12,7 +12,7 @@ for path in ("/tmp/nix.log", "/tmp/nix-pin.log"):
 
 code = sys.argv[1] if len(sys.argv) > 1 else "0"
 body = {
-    "name": "nix-build-log",
+    "name": "nix-build-log (" + os.environ.get("LEG", "?") + ")",
     "head_sha": os.environ["SHA"],
     "status": "completed",
     "conclusion": "success" if code == "0" else "failure",
