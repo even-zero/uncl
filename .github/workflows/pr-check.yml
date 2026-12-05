@@ -6,11 +6,9 @@ permissions:
   contents: read
   checks: write
 jobs:
-  # TEMPORARY harness (the sandbox that wrote these files has no Nix): print the
-  # nix-generated flake.lock, and re-check the build with the real cargoHash.
   nix:
     runs-on: ubuntu-24.04-arm
-    timeout-minutes: 90
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
         with:
@@ -18,30 +16,25 @@ jobs:
       - name: detached HEAD
         run: git switch --detach
       - uses: cachix/install-nix-action@v32
-      - name: lock + build
+      - name: diagnose the lock file
         shell: bash {0}
         run: |
           set +e
-          rm -f /tmp/nix.log
+          : > /tmp/nix.log
           log() { echo "$@" | tee -a /tmp/nix.log; }
-          cp flake.lock /tmp/mine.lock
-
-          log "===== generated flake.lock (whole file) ====="
-          nix flake lock --output-lock-file /tmp/generated.lock >> /tmp/nix.log 2>&1
-          log "lock exit=$?"
-          cat /tmp/generated.lock >> /tmp/nix.log
-          log "===== end generated flake.lock ====="
-          log "===== diff mine -> generated ====="
-          diff -u /tmp/mine.lock /tmp/generated.lock | tee -a /tmp/nix.log
-
-          log "===== build with committed lock and real cargoHash ====="
-          nix build .# --print-build-logs >> /tmp/nix.log 2>&1
-          log "build exit=$?"
-          ./result/bin/uncl --version >> /tmp/nix.log 2>&1
-          log "version exit=$?"
-          log "===== nix flake check ====="
-          nix flake check --keep-going >> /tmp/nix.log 2>&1
-          log "flake check exit=$?"
+          log "== my flake.lock parses as JSON =="
+          python3 -c 'import json;print("ok", len(json.load(open("flake.lock"))["nodes"]))' 2>&1 | tee -a /tmp/nix.log
+          log "== od of my lock (first 200 bytes) =="
+          head -c 200 flake.lock | od -c | head -6 | tee -a /tmp/nix.log
+          log "== nix eval with my lock, --show-trace (first 60 lines) =="
+          nix eval .#description --show-trace 2>&1 | head -60 | tee -a /tmp/nix.log
+          log "== move my lock away, let nix write its own =="
+          mv flake.lock /tmp/mine.lock
+          nix flake metadata > /dev/null 2>&1
+          log "metadata exit=$?"
+          log "== nix-written flake.lock (whole) =="
+          cat flake.lock | tee -a /tmp/nix.log
+          log "== byte size: $(wc -c < flake.lock) =="
       - name: post the log as a check run
         if: always()
         shell: bash {0}
