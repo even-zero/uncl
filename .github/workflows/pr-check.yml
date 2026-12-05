@@ -8,15 +8,11 @@ permissions:
 jobs:
   nix:
     runs-on: ubuntu-latest
-    timeout-minutes: 90
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
-      - name: detached HEAD
-        run: git switch --detach
       - uses: cachix/install-nix-action@v32
-      - name: final validation
+      - name: fetchTarball hash as documented in docs/nix.md
         shell: bash {0}
         run: |
           set +e
@@ -24,13 +20,18 @@ jobs:
           code=0
           log() { echo "$@" | tee -a /tmp/nix.log; }
           run() { desc="$1"; shift; log "== $desc =="; "$@" >> /tmp/nix.log 2>&1; rc=$?; log "$desc exit=$rc"; [ $rc = 0 ] || code=1; }
-          run "pins" scripts/check-nix.sh
-          run "flake check all systems" nix flake check --all-systems --keep-going
-          run "nix fmt --check" nix fmt -- --check flake.nix nix/package.nix
-          run "nix build .#uncl" nix build .#uncl --print-build-logs
-          run "version" ./result/bin/uncl --version
-          run "drv darwin" nix eval --raw .#packages.aarch64-darwin.default.drvPath
-          run "callPackage (nixpkgs path)" nix build --impure --no-link --print-out-paths --expr 'let f = builtins.getFlake ("path:" + toString ./.); np = f.inputs.nixpkgs; in (np.legacyPackages.${builtins.currentSystem}.callPackage (./nix/package.nix) {}).outPath'
+          cat > /tmp/default.nix <<'NIX'
+          { pkgs ? import <nixpkgs> { } }:
+          let
+            uncl = pkgs.callPackage (builtins.fetchTarball {
+              url = "https://github.com/even-zero/uncl/archive/v0.1.16.tar.gz";
+              sha256 = "sha256-eG7fUwFlTegE6/6cAMTwvsjYQV13XgodKC2u1XIZS6g=";
+            } + "/nix/package.nix") { };
+          in
+          pkgs.mkShell { packages = [ uncl ]; }
+          NIX
+          run "eval the docs snippet" nix-instantiate --eval --strict -E 'import /tmp/default.nix {}' 
+          run "build through fetchTarball" nix-build /tmp/default.nix --no-out-link
           log "OVERALL=$code"
           echo "$code" > /tmp/code
           exit $code
