@@ -32,7 +32,7 @@ jobs:
           log "my hash:   $mine"
           theirs="$(nix --extra-experimental-features nix-command store prefetch-file --json \
                      "https://codeload.github.com/even-zero/uncl/tar.gz/$rev" 2>>/tmp/nix.log \
-                     | sed -n 's/.*"hash":"\([^"]*\)".*/\1/p')"
+                     | sed -n "s/.*\"hash\":\"\([^\"]*\)\".*/\1/p")"
           log "nix hash:  $theirs"
           [ -n "$mine" ] && [ "$mine" = "$theirs" ] && log "hashes agree" || { log "hashes disagree"; code=1; }
 
