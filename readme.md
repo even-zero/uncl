@@ -67,6 +67,17 @@ git clone https://github.com/even-zero/uncl && cd uncl
 cargo install --path .
 ```
 
+or with nix, straight from this repository:
+
+```sh
+nix run github:even-zero/uncl
+nix profile install github:even-zero/uncl
+```
+
+uncl is headed for `pkgs.uncl` in nixpkgs; see [`docs/nix.md`](docs/nix.md) for
+the flake, NixOS/home-manager snippets, and the pull request that adds it to
+nixpkgs.
+
 ## auto load with shell
 
 to auto-load uncl with your shell, add the following snippet to your `.{shell}rc`.
