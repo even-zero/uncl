@@ -39,9 +39,18 @@ jobs:
         shell: bash {0}
         run: |
           {
-            echo "== nix eval flake attr =="; nix eval .#description; echo "exit=$?"
-            echo "== nix eval nixpkgs =="; nix eval --raw --impure --expr 'builtins.nixVersion'; echo
-            echo "== generated flake.lock =="; nix flake lock --no-update-lock-file 2>&1 | tail -5; echo "lock exit=$?"
+            echo "== trace: nix eval .#description =="
+            nix eval .#description --show-trace; echo "exit=$?"
+            echo "== minimal flake in /tmp/t =="
+            mkdir -p /tmp/t && printf '{ description = "t"; outputs = { self }: { x = 1; }; }\n' > /tmp/t/flake.nix
+            nix flake metadata /tmp/t --show-trace; echo "minimal exit=$?"
+            echo "== repo flake, lock moved away, show-trace =="
+            mv flake.lock /tmp/flake.lock.bak
+            nix flake metadata --show-trace; echo "nolock exit=$?"
+            ls -l flake.lock 2>&1; cat flake.lock 2>&1 | head -20
+            mv /tmp/flake.lock.bak flake.lock
+            echo "== git describe =="
+            git describe --tags --always 2>&1; git rev-parse HEAD; git tag | tail -3
           } > /tmp/nix-pin.log 2>&1
           cat /tmp/nix-pin.log
       - name: build and fill cargoHash
