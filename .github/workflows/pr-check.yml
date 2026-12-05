@@ -21,10 +21,8 @@ jobs:
           grep -E "^(test |failures:|error)" /tmp/build.log | tail -40
           exit "$code"
 
-  # TEMPORARY validation of the nix packaging written on this branch: installs
-  # Nix, builds with the placeholder hash to learn the real cargoHash, patches
-  # it in, builds again, and posts the log as a check run (the sandbox that
-  # wrote these files has no Nix and cannot read a runner's console).
+  # TEMPORARY validation of the nix packaging written on this branch (the
+  # sandbox that wrote these files has no Nix, so this runner is the compiler).
   nix:
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 90
@@ -32,64 +30,45 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
-      - name: detached HEAD (a branch name loads nixpkgs' flake version info)
+      - name: detached HEAD
         run: git switch --detach
       - uses: cachix/install-nix-action@v32
-      - name: isolate the evaluation
-        shell: bash {0}
-        run: |
-          {
-            echo "== trace: nix eval .#description =="
-            nix eval .#description --show-trace; echo "exit=$?"
-            echo "== minimal flake in /tmp/t =="
-            mkdir -p /tmp/t && printf '{ description = "t"; outputs = { self }: { x = 1; }; }\n' > /tmp/t/flake.nix
-            nix flake metadata /tmp/t --show-trace; echo "minimal exit=$?"
-            echo "== repo flake, lock moved away, show-trace =="
-            mv flake.lock /tmp/flake.lock.bak
-            nix flake metadata --show-trace; echo "nolock exit=$?"
-            ls -l flake.lock 2>&1; cat flake.lock 2>&1 | head -20
-            mv /tmp/flake.lock.bak flake.lock
-            echo "== git describe =="
-            git describe --tags --always 2>&1; git rev-parse HEAD; git tag | tail -3
-          } > /tmp/nix-pin.log 2>&1
-          cat /tmp/nix-pin.log
-      - name: build and fill cargoHash
+      - name: build, learn cargoHash, rebuild
         shell: bash {0}
         run: |
           set +e
           rm -f /tmp/nix.log
           log() { echo "$@" | tee -a /tmp/nix.log; }
 
-          log "== nix --version =="
-          nix --version >> /tmp/nix.log 2>&1
           log "== pins =="
           scripts/check-nix.sh >> /tmp/nix.log 2>&1
-          log "pin check exit=$?"
+          log "pin exit=$?"
 
-          log "== nix flake metadata =="
+          cp flake.lock /tmp/mine.lock
+          rm flake.lock
+          log "== nix flake metadata (regenerates flake.lock) =="
           nix flake metadata >> /tmp/nix.log 2>&1
           log "metadata exit=$?"
+          log "== diff: hand-written lock vs nix-generated lock =="
+          diff -u /tmp/mine.lock flake.lock | tee -a /tmp/nix.log
+          log "== nix-generated flake.lock, whole =="
+          cat flake.lock | tee -a /tmp/nix.log
 
-          log "== nix build .# (placeholder cargoHash: expect a hash mismatch) =="
+          log "== nix build .# (placeholder cargoHash: expect hash mismatch) =="
           nix build .# --print-build-logs >> /tmp/nix.log 2>&1
           log "build exit=$?"
-
           real="$(grep -oE 'got: *sha256-[A-Za-z0-9+/=]+' /tmp/nix.log | head -1 | sed 's/.*got: *//')"
           log "revised cargoHash: ${real:-<none>}"
           if [ -n "$real" ]; then
             sed -i "s|sha256-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=|$real|" nix/package.nix
-            grep -n cargoHash nix/package.nix | tee -a /tmp/nix.log
             log "== nix build .# (real cargoHash) =="
             nix build .# --print-build-logs >> /tmp/nix.log 2>&1
             log "build2 exit=$?"
-            log "== ./result/bin/uncl --version =="
             ./result/bin/uncl --version >> /tmp/nix.log 2>&1
             log "version exit=$?"
-            log "== ./result/bin/uncl --doctor =="
             ./result/bin/uncl --doctor >> /tmp/nix.log 2>&1
             log "doctor exit=$?"
           fi
-          tail -c 200 /tmp/nix.log
       - name: post the log as a check run
         if: always()
         shell: bash {0}
