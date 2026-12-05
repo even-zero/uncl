@@ -32,8 +32,11 @@ jobs:
           in
           pkgs.mkShell { packages = [ uncl ]; }
           NIX
-          run "eval the docs snippet" nix-instantiate --eval --strict -E 'import /tmp/default.nix {}'
-          run "build through fetchTarball" nix-build /tmp/default.nix --no-out-link
+          np="https://github.com/NixOS/nixpkgs/archive/c555305170f8bdcc9d420912c04cdf3d6d61d08c.tar.gz"
+          run "eval the docs snippet" nix-instantiate --eval --strict -E \
+            "let pkgs = import (builtins.fetchTarball \"$np\") { }; in import /tmp/default.nix { inherit pkgs; }"
+          run "build through fetchTarball" nix-build --no-out-link -E \
+            "let pkgs = import (builtins.fetchTarball \"$np\") { }; in import /tmp/default.nix { inherit pkgs; }"
           log "OVERALL=$code"
           echo "$code" > /tmp/code
           exit $code
