@@ -30,12 +30,12 @@ Do the work on a normal branch of the fork (`uncl` below), not on `master`.
 scripts/prepare-nixpkgs-pr.sh --fork <you> --maintainer surajsharma
 ```
 
-**Before this step the source must be buildable from its pin.** A tag tarball
-has to contain `nix/package.nix` itself (the file is only copied to nixpkgs; the
-build still fetches `src`), so if `v0.1.16` predates the packaging, wait for the
-next release, or pin `src` to a commit — see
-[`docs/nix.md`](nix.md#the-first-release-that-carries-nix). `scripts/check-nix.sh`
-already fails on a `rev` that lacks the file.
+**Before this step the pinned source must contain `nix/package.nix`.** Copying
+the file into nixpkgs is not enough: the build fetches `src`, and a tag that
+predates this packaging has nothing to build. `scripts/check-nix.sh` fails on a
+`rev` whose checkout lacks the file; for a tag that lacks it, use the next
+release (see [`docs/nix.md`](nix.md#the-first-release-that-carries-nix), which
+also covers pinning a commit as a stopgap).
 
 That clones your fork to `../nixpkgs` (or reuses it), syncs it with
 `NixOS/nixpkgs` master, copies `nix/package.nix` to

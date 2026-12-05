@@ -5,8 +5,9 @@
 #   scripts/check-nix.sh --update   rewrite version/src hash/cargoHash pins
 #
 # Checks
-#   1. Cargo.toml and nix/package.nix agree, unless the source is a `rev` that
-#      predates the version bump the release workflow owns.
+#   1. Cargo.toml and nix/package.nix declare the same version. This is not
+#      cosmetic: the binary reports its Cargo version, and versionCheckHook in
+#      the derivation fails the build when the package's version differs.
 #   2. The source exists on GitHub, and a `rev` source carries nix/package.nix
 #      itself (a checkout without it cannot be built).
 #   3. The NAR hash of that tarball matches nix/package.nix: a moved tag or an
@@ -30,6 +31,7 @@ die() {
 }
 
 read_version() { sed -n 's/^  version = "\(.*\)";$/\1/p' "$pkg"; }
+read_pname() { sed -n 's/^  pname = "\(.*\)";$/\1/p' "$pkg"; }
 read_src_hash() { sed -n 's/^    hash = "\(sha256-[^"]*\)";$/\1/p' "$pkg"; }
 read_src_rev() { sed -n 's/^    rev = "\([0-9a-f]\{40\}\)";$/\1/p' "$pkg"; }
 
@@ -115,15 +117,29 @@ nix_version="$(read_version)"
 [[ -n "$crate_version" ]] || die "no version in Cargo.toml"
 [[ -n "$nix_version" ]] || die "no version in $pkg"
 
+[[ "$crate_version" = "$nix_version" ]] ||
+  die "Cargo.toml says $crate_version, $pkg says $nix_version
+  (the binary prints its Cargo version; versionCheckHook fails otherwise)"
+
 src_rev="$(read_src_rev)"
 if [[ -n "$src_rev" ]]; then
-  # packaging that lands before its release tag points at a commit; Cargo.toml
-  # may already be one bump ahead of it (the release workflow owns the bump).
-  echo "check-nix: src pins rev $src_rev (tag v$nix_version not used yet)"
-else
-  [[ "$crate_version" = "$nix_version" ]] ||
-    die "Cargo.toml says $crate_version, $pkg says $nix_version"
+  echo "check-nix: src pins rev $src_rev instead of tag v$nix_version"
+  pname="$(read_pname)"
+  if ! curl -sSfL --retry 2 --max-time 60 \
+      "https://raw.githubusercontent.com/$owner/$repo/v$nix_version/Cargo.toml" \
+      -o "$tmp/tag-Cargo.toml" 2>/dev/null; then
+    echo "check-nix: could not read the Cargo.toml at v$nix_version; skipping that check" >&2
+  else
+    tag_version="$(sed -n 's/^version = "\(.*\)"$/\1/p' "$tmp/tag-Cargo.toml" | head -n1)"
+    tag_name="$(sed -n 's/^name = "\(.*\)"$/\1/p' "$tmp/tag-Cargo.toml" | head -n1)"
+    if [[ "$tag_version" = "$nix_version" && "$tag_name" = "$pname" ]]; then
+      die "v$nix_version already carries $pname $nix_version; pin the tag, not a rev"
+    fi
+  fi
 fi
+
+tmp="$(mktemp -d)"
+trap 'rm -rf "$tmp"' EXIT
 
 cargo_hash="$(sed -n 's/^  cargoHash = "\(sha256-[^"]*\)";$/\1/p' "$pkg")"
 [[ -n "$cargo_hash" ]] || die "no cargoHash in $pkg"
@@ -132,9 +148,6 @@ if [[ "$cargo_hash" == sha256-AAAAA* ]]; then
 fi
 
 # ── network ──────────────────────────────────────────────────────────────────
-tmp="$(mktemp -d)"
-trap 'rm -rf "$tmp"' EXIT
-
 # `if !` here (not `set -o pipefail` in callers) keeps a network failure from
 # looking like a hash mismatch: exit 2 is "could not check", not "wrong".
 src_ref="refs/tags/v$nix_version"

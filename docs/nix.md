@@ -74,19 +74,21 @@ itself: `nix/package.nix` must keep working with nothing but a plain
 
 ## the first release that carries nix/
 
-`v0.1.16` was tagged before `nix/` existed, so its tarball has no
-`nix/package.nix` and cannot be packaged from that tag. A package's version has
-to describe the source it builds, so there are two honest routes:
+`v0.1.16` was tagged before `nix/` existed, so that tag's tarball has no
+`nix/package.nix` and cannot be packaged. A package's version also has to match
+the source it builds (the binary prints its Cargo version, and `versionCheckHook`
+fails the build otherwise), so a package cannot simply claim `0.1.16` while
+building from a later commit. Two honest routes:
 
-1. **wait for the next tag.** The release workflow bumps the version on every
-   push to `dev` (sections not touched by docs/CI do not trigger it), so the
-   next release carries `nix/` and `nix/package.nix` is bumped to it. This is
-   the route to take if the packaging is *not* in the next release: whatever
-   `vX.Y.Z` contains, `version` must say `X.Y.Z`.
-2. **pin the packaging commit.** Before any tag exists, point `src` at the
-   commit:
+1. **wait for the next tag** (the recommended one). Bump the version in
+   `Cargo.toml` and `nix/package.nix` together, land that on `dev`, and release:
+   the next `vX.Y.Z` contains `nix/` and builds as `uncl X.Y.Z`.
+
+2. **only if no tag will exist for a while**, pin the packaging commit and keep
+   `version` equal to what that commit's `Cargo.toml` says:
 
    ```nix
+   version = "0.1.16";            # Cargo.toml at the commit below, too
    src = fetchFromGitHub {
      owner = "even-zero";
      repo = "uncl";
@@ -96,17 +98,22 @@ to describe the source it builds, so there are two honest routes:
    };
    ```
 
-   This is how nixpkgs packages software whose tags lag behind the packaging
-   (`version = "unstable-<date>"` is the common spelling). `scripts/check-nix.sh`
-   reads either form, refuses a `rev` whose checkout has no `nix/package.nix`,
-   and uses the right hashing rule for each.
+   nixpkgs spells this `version = "0.1.16-unstable-<date>"` — that cannot be
+   used here: `--version` would print `0.1.16` and the install check would fail.
+   Prefer route 1.
 
-Either way, after the tag exists the source becomes `tag = "v${version}"` and
-updates are mechanical:
+`scripts/check-nix.sh` enforces the parts that bite:
+`Cargo.toml` == `nix/package.nix` version, the pinned `rev` checkout actually
+contains `nix/package.nix`, a `rev` is not used when the tag already has the
+same version, and the source hash is right (for a tag, Nix strips the tarball's
+top directory; a single-commit `rev` tarball has none, so the two hash
+differently — the script uses the right rule for each).
+
+After the tag exists, updates are mechanical:
 
 ```sh
 scripts/check-nix.sh --update     # rewrites the src hash for the new tag/rev
-$EDITOR nix/package.nix           # bump version
+$EDITOR Cargo.toml nix/package.nix  # bump both versions
 nix build .#uncl                  # cargoHash only moves when Cargo.lock moves;
                                   # a build tells you the new one if it does
 ```
