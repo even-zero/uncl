@@ -28,7 +28,7 @@ jobs:
           rev=$(git rev-parse HEAD)
           log "rev=$rev"
           curl -sSL -o /tmp/rev.tar.gz "https://codeload.github.com/even-zero/uncl/tar.gz/$rev"
-          mine="$(python3 target/nix/nar.py /tmp/rev.tar.gz | sed -n 's/^sri:    //p')"
+          mine="$(python3 .github/nar-hash.py /tmp/rev.tar.gz --strip-root | sed -n 's/^sri:    //p')"
           theirs="$(nix --extra-experimental-features nix-command store prefetch-file --json "https://codeload.github.com/even-zero/uncl/tar.gz/$rev" 2>>/tmp/nix.log | python3 -c 'import json,sys; print(json.load(sys.stdin)["hash"])')"
           log "my hash:  $mine"
           log "nix hash: $theirs"
