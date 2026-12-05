@@ -21,7 +21,7 @@ jobs:
           log() { echo "$@" | tee -a /tmp/nix.log; }
           run() { desc="$1"; shift; log "== $desc =="; "$@" >> /tmp/nix.log 2>&1; rc=$?; log "$desc exit=$rc"; [ $rc = 0 ] || code=1; }
           cat > /tmp/default.nix <<'NIX'
-          { pkgs ? import <nixpkgs> { } }:
+          { pkgs ? import (builtins.fetchTarball "https://github.com/NixOS/nixpkgs/archive/c555305170f8bdcc9d420912c04cdf3d6d61d08c.tar.gz") { } }:
           let
             uncl = pkgs.callPackage (builtins.fetchTarball {
               url = "https://github.com/even-zero/uncl/archive/v0.1.16.tar.gz";
