@@ -32,7 +32,18 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
+      - name: detached HEAD (a branch name loads nixpkgs' flake version info)
+        run: git switch --detach
       - uses: cachix/install-nix-action@v32
+      - name: isolate the evaluation
+        shell: bash {0}
+        run: |
+          {
+            echo "== nix eval flake attr =="; nix eval .#description; echo "exit=$?"
+            echo "== nix eval nixpkgs =="; nix eval --raw --impure --expr 'builtins.nixVersion'; echo
+            echo "== generated flake.lock =="; nix flake lock --no-update-lock-file 2>&1 | tail -5; echo "lock exit=$?"
+          } > /tmp/nix-pin.log 2>&1
+          cat /tmp/nix-pin.log
       - name: build and fill cargoHash
         shell: bash {0}
         run: |
