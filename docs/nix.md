@@ -72,22 +72,48 @@ There is deliberately **no** `flake.nix` `nixpkgs` input pin in the package
 itself: `nix/package.nix` must keep working with nothing but a plain
 `callPackage`, which is what nixpkgs does.
 
-## updating the version
+## the first release that carries nix/
 
-The release workflow (`dev` branch) tags a new version. After the tag exists:
+`v0.1.16` was tagged before `nix/` existed, so its tarball has no
+`nix/package.nix` and cannot be packaged from that tag. A package's version has
+to describe the source it builds, so there are two honest routes:
+
+1. **wait for the next tag.** The release workflow bumps the version on every
+   push to `dev` (sections not touched by docs/CI do not trigger it), so the
+   next release carries `nix/` and `nix/package.nix` is bumped to it. This is
+   the route to take if the packaging is *not* in the next release: whatever
+   `vX.Y.Z` contains, `version` must say `X.Y.Z`.
+2. **pin the packaging commit.** Before any tag exists, point `src` at the
+   commit:
+
+   ```nix
+   src = fetchFromGitHub {
+     owner = "even-zero";
+     repo = "uncl";
+     # nix/package.nix first appears here; no tag contains it yet
+     rev = "<commit sha>";
+     hash = "sha256-...";
+   };
+   ```
+
+   This is how nixpkgs packages software whose tags lag behind the packaging
+   (`version = "unstable-<date>"` is the common spelling). `scripts/check-nix.sh`
+   reads either form, refuses a `rev` whose checkout has no `nix/package.nix`,
+   and uses the right hashing rule for each.
+
+Either way, after the tag exists the source becomes `tag = "v${version}"` and
+updates are mechanical:
 
 ```sh
-# in this repository
-scripts/check-nix.sh --update     # rewrites the src hash if the tag changed
-$EDITOR nix/package.nix           # bump version, and paste the real cargoHash
-nix build .#uncl                  # if cargoHash was a placeholder, nix tells you
-                                  # the correct one ("got: sha256-...") in the error
+scripts/check-nix.sh --update     # rewrites the src hash for the new tag/rev
+$EDITOR nix/package.nix           # bump version
+nix build .#uncl                  # cargoHash only moves when Cargo.lock moves;
+                                  # a build tells you the new one if it does
 ```
 
-`cargoHash` only changes when `Cargo.lock` changes (dependency updates), not on
-every release — and only a real Nix build can compute it (it hashes the vendored
-crate sources). The placeholder in `nix/package.nix` exists so the file is
-obviously incomplete rather than subtly wrong until the first build fills it in.
+`cargoHash` hashes the vendored crate sources, so it only changes when
+`Cargo.lock` changes (dependency updates), and only a real Nix build can compute
+it.
 
 ## notes
 

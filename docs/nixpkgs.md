@@ -17,6 +17,10 @@ verification; the PR text and files do not need it):
 gh repo fork NixOS/nixpkgs --clone=false
 ```
 
+Contributing to nixpkgs as a person is a requirement of their
+[automation/AI policy][ai]: the PR must be reviewed, understood, and owned by
+you before it goes out.
+
 Do the work on a normal branch of the fork (`uncl` below), not on `master`.
 
 ## 1. build the PR
@@ -25,6 +29,13 @@ Do the work on a normal branch of the fork (`uncl` below), not on `master`.
 # your fork's GitHub user, and the maintainer handle nix/package.nix lists
 scripts/prepare-nixpkgs-pr.sh --fork <you> --maintainer surajsharma
 ```
+
+**Before this step the source must be buildable from its pin.** A tag tarball
+has to contain `nix/package.nix` itself (the file is only copied to nixpkgs; the
+build still fetches `src`), so if `v0.1.16` predates the packaging, wait for the
+next release, or pin `src` to a commit — see
+[`docs/nix.md`](nix.md#the-first-release-that-carries-nix). `scripts/check-nix.sh`
+already fails on a `rev` that lacks the file.
 
 That clones your fork to `../nixpkgs` (or reuses it), syncs it with
 `NixOS/nixpkgs` master, copies `nix/package.nix` to
@@ -36,10 +47,9 @@ inserts you into `maintainers/maintainer-list.nix` as its own
 
 ```sh
 cd ../nixpkgs
-# cargoHash is a placeholder until this run prints the real one
-nix-build -A uncl 2>&1 | grep -m1 'got:'
-# paste that hash into pkgs/by-name/un/uncl/package.nix, then:
 nix-build -A uncl && ./result/bin/uncl --version   # prints "uncl 0.1.16"
+# (a cargoHash mismatch, if Cargo.lock moved since the pin, prints the hash to
+#  paste in; no Nix build can copy it for you)
 nix shell .#uncl --command uncl --doctor            # optional smoke test
 
 # the package's own checks, the way CI runs them:

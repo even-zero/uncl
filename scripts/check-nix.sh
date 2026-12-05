@@ -5,14 +5,16 @@
 #   scripts/check-nix.sh --update   rewrite version/src hash/cargoHash pins
 #
 # Checks
-#   1. Both manifests declare the same package version.
-#   2. The release tag v<version> exists on GitHub.
-#   3. The NAR hash of that tag's tarball matches nix/package.nix: a moved tag or
-#      an edited pin fails here, before a Nix build has to find out.
-#   4. The fake cargoHash placeholder is still obviously fake (it can only be
-#      replaced by a real hash, which never starts with "AAAAA").
+#   1. Cargo.toml and nix/package.nix agree, unless the source is a `rev` that
+#      predates the version bump the release workflow owns.
+#   2. The source exists on GitHub, and a `rev` source carries nix/package.nix
+#      itself (a checkout without it cannot be built).
+#   3. The NAR hash of that tarball matches nix/package.nix: a moved tag or an
+#      edited pin fails here, before a Nix build has to find out.
+#   4. The cargoHash placeholder is still obviously fake (a real hash never
+#      starts with "AAAAA").
 #
-# Exit codes: 0 ok, 1 mismatch (with a diff), 2 network/allowed failure.
+# Exit codes: 0 ok, 1 mismatch, 2 could not check (network).
 set -euo pipefail
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -29,14 +31,17 @@ die() {
 
 read_version() { sed -n 's/^  version = "\(.*\)";$/\1/p' "$pkg"; }
 read_src_hash() { sed -n 's/^    hash = "\(sha256-[^"]*\)";$/\1/p' "$pkg"; }
+read_src_rev() { sed -n 's/^    rev = "\([0-9a-f]\{40\}\)";$/\1/p' "$pkg"; }
 
 # ── NAR hash of a GitHub tag tarball ─────────────────────────────────────────
 # Mirrors what fetchFromGitHub produces: the tarball's single top-level
 # directory is stripped and the rest is serialised as a NAR. Verified in
 # nixpkgs against published hashes for alacritty and unftp.
-nar_hash() { # <tarball> -> sha256-<base64>
-  python3 - "$1" <<'PY'
+nar_hash() { # <tarball> <strip-root|keep-root> -> sha256-<base64>
+  python3 - "$1" "$2" <<'PY'
 import base64, hashlib, sys, tarfile
+
+STRIP = sys.argv[2] == "strip-root"
 
 def s(x):
     if isinstance(x, str):
@@ -79,8 +84,10 @@ with tarfile.open(sys.argv[1], "r:*") as tf:
         else:
             sys.exit(f"unsupported member: {m.name}")
 
+# a tag tarball's one top-level directory is stripped by fetchFromGitHub; a
+# `rev` tarball (one commit, not a tree object) has no such wrapper to strip
 tops = sorted(tree)
-if len(tops) == 1:
+if STRIP and len(tops) == 1 and isinstance(tree[tops[0]], dict):
     tree = tree[tops[0]]
 
 def ser(item):
@@ -96,9 +103,10 @@ print("sha256-" + base64.b64encode(hashlib.sha256(nar).digest()).decode())
 PY
 }
 
-fetch_tarball() { # <version> <dest>
+# <ref> <dest>, where <ref> is "refs/tags/v0.1.16" or a commit sha
+fetch_tarball() {
   curl -fsSL --retry 3 --max-time 120 \
-    "https://codeload.github.com/$owner/$repo/tar.gz/refs/tags/v$1" -o "$2"
+    "https://codeload.github.com/$owner/$repo/tar.gz/$1" -o "$2"
 }
 
 # ── collect ──────────────────────────────────────────────────────────────────
@@ -106,8 +114,16 @@ crate_version="$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -n1)"
 nix_version="$(read_version)"
 [[ -n "$crate_version" ]] || die "no version in Cargo.toml"
 [[ -n "$nix_version" ]] || die "no version in $pkg"
-[[ "$crate_version" = "$nix_version" ]] ||
-  die "Cargo.toml says $crate_version, $pkg says $nix_version"
+
+src_rev="$(read_src_rev)"
+if [[ -n "$src_rev" ]]; then
+  # packaging that lands before its release tag points at a commit; Cargo.toml
+  # may already be one bump ahead of it (the release workflow owns the bump).
+  echo "check-nix: src pins rev $src_rev (tag v$nix_version not used yet)"
+else
+  [[ "$crate_version" = "$nix_version" ]] ||
+    die "Cargo.toml says $crate_version, $pkg says $nix_version"
+fi
 
 cargo_hash="$(sed -n 's/^  cargoHash = "\(sha256-[^"]*\)";$/\1/p' "$pkg")"
 [[ -n "$cargo_hash" ]] || die "no cargoHash in $pkg"
@@ -121,14 +137,30 @@ trap 'rm -rf "$tmp"' EXIT
 
 # `if !` here (not `set -o pipefail` in callers) keeps a network failure from
 # looking like a hash mismatch: exit 2 is "could not check", not "wrong".
+src_ref="refs/tags/v$nix_version"
+if [[ -n "$src_rev" ]]; then
+  src_ref="$src_rev"
+  # a checkout that does not carry the packaging cannot build the package
+  http="$(curl -s -o /dev/null -w '%{http_code}' --retry 2 --max-time 60 \
+    "https://api.github.com/repos/$owner/$repo/contents/nix/package.nix?ref=$src_rev")" || http=000
+  case "$http" in
+    200) : ;;
+    404) die "rev $src_rev has no nix/package.nix, so it cannot be packaged.
+  land the packaging commit on a released tag first (see docs/nix.md)" ;;
+    *) echo "check-nix: GitHub answered $http for rev $src_rev; not checking its files" >&2 ;;
+  esac
+fi
+
 status=0
-fetch_tarball "$nix_version" "$tmp/src.tar.gz" || status=$?
+fetch_tarball "$src_ref" "$tmp/src.tar.gz" || status=$?
 if ((status != 0)); then
-  echo "check-nix: could not fetch v$nix_version (offline?); skipping hash check" >&2
+  echo "check-nix: could not fetch $src_ref (offline?); skipping hash check" >&2
   exit 2
 fi
 
-actual="$(nar_hash "$tmp/src.tar.gz")"
+variant=strip-root
+[[ -n "$src_rev" ]] && variant=keep-root
+actual="$(nar_hash "$tmp/src.tar.gz" "$variant")"
 expected="$(read_src_hash)"
 [[ -n "$expected" ]] || die "no src hash in $pkg"
 
@@ -138,8 +170,8 @@ if [[ "$actual" != "$expected" ]]; then
     echo "check-nix: updated src hash to $actual"
     exit 0
   fi
-  die "src hash mismatch for v$nix_version: $pkg has $expected, tag has $actual
+  die "src hash mismatch for $src_ref: $pkg has $expected, the tarball has $actual
   (a re-tagged release or a stale pin; run scripts/check-nix.sh --update)"
 fi
 
-echo "check-nix: v$nix_version pinned, src hash matches the tag"
+echo "check-nix: $src_ref pinned, src hash matches"
