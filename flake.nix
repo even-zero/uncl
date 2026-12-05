@@ -20,11 +20,12 @@
     {
       packages = forAllSystems (system: {
         default = nixpkgs.legacyPackages.${system}.callPackage ./nix/package.nix { };
+        uncl = self.packages.${system}.default;
       });
 
       formatter = forAllSystems (system: nixpkgs.legacyPackages.${system}.nixfmt);
     };
 
-  # build the package against one pinned nixpkgs, for all four platforms
+  # one pinned nixpkgs for every platform in `systems`
   inputs.nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
 }
