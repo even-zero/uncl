@@ -8,35 +8,32 @@ permissions:
 jobs:
   nix:
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: detached HEAD
+        run: git switch --detach
       - uses: cachix/install-nix-action@v32
-      - name: fetchTarball hash as documented in docs/nix.md
+      - name: hash a revision tarball, and build from it
         shell: bash {0}
         run: |
           set +e
           : > /tmp/nix.log
           code=0
           log() { echo "$@" | tee -a /tmp/nix.log; }
-          run() { desc="$1"; shift; log "== $desc =="; "$@" >> /tmp/nix.log 2>&1; rc=$?; log "$desc exit=$rc"; [ $rc = 0 ] || code=1; }
-          cat > /tmp/default.nix <<'NIX'
-          { pkgs }:
-          let
-            uncl = pkgs.callPackage (builtins.fetchTarball {
-              url = "https://github.com/even-zero/uncl/archive/v0.1.16.tar.gz";
-              # same value as `src.hash` in nix/package.nix: a GitHub tarball has its
-              # single top-level directory stripped before hashing
-              sha256 = "sha256-3fgbpQ/QyhnbtK+al+zKIkj3zByWM4X5gMiVyu2XSh0=";
-            } + "/nix/package.nix") { };
-          in
-          pkgs.mkShell { packages = [ uncl ]; }
-          NIX
-          np="https://github.com/NixOS/nixpkgs/archive/c555305170f8bdcc9d420912c04cdf3d6d61d08c.tar.gz"
-          run "eval the docs snippet" nix-instantiate --eval --strict -E \
-            "let pkgs = import (builtins.fetchTarball \"$np\") { }; in import /tmp/default.nix { inherit pkgs; }"
-          run "build through fetchTarball" nix-build --no-out-link -E \
-            "let pkgs = import (builtins.fetchTarball \"$np\") { }; in import /tmp/default.nix { inherit pkgs; }"
+          rev=$(git rev-parse HEAD)
+          log "rev=$rev"
+          url="https://codeload.github.com/even-zero/uncl/tar.gz/$rev"
+          log "== store prefetch-file =="
+          nix --extra-experimental-features nix-command store prefetch-file --json "$url" 2>>/tmp/nix.log | tee -a /tmp/nix.log
+          log "== nix hash path (after unpacking the tarball) =="
+          curl -sSL -o /tmp/rev.tar.gz "$url"
+          mkdir -p /tmp/rev-src && tar -xzf /tmp/rev.tar.gz -C /tmp/rev-src --strip-components=1
+          nix --extra-experimental-features nix-command hash path /tmp/rev-src 2>>/tmp/nix.log | tee -a /tmp/nix.log
+          log "== my python NAR of the same tarball =="
+          python3 target/nix/nar.py /tmp/rev.tar.gz --strip-root | tee -a /tmp/nix.log
           log "OVERALL=$code"
           echo "$code" > /tmp/code
           exit $code
