@@ -39,7 +39,7 @@ rustPlatform.buildRustPackage (finalAttrs: {
   # lockfile does. scripts/cargo-deps-hash.py recomputes it (docs/nix.md) and
   # scripts/check-nix.sh compares the two where the crates are cached;
   # scripts/check-nix.sh --update-version <version> rewrites it on a release.
-  cargoHash = "sha256-6a89ba900d7f0b83ed6e80382c1a7205d6a3679859c7242e83a5f06b6d428e9a";
+  cargoHash = "sha256-aom6kA1/C4PtboA4LBpyBdajZ5hZxyQug6Xwa21Cjpo=";
 
   # The suite is hermetic (temp files and pure logic: no terminal, no network),
   # so `cargo test --all-targets` runs in the sandbox during the build. The
