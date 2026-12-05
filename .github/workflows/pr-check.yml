@@ -6,23 +6,8 @@ permissions:
   contents: read
   checks: write
 jobs:
-  test:
-    runs-on: ubuntu-22.04
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-      - name: cargo test
-        shell: bash {0}
-        run: |
-          cargo test --locked --all-targets > /tmp/build.log 2>&1
-          code=$?
-          echo "cargo test exit=$code"
-          grep -E "^(test |failures:|error)" /tmp/build.log | tail -40
-          exit "$code"
-
-  # TEMPORARY validation of the nix packaging written on this branch (the
-  # sandbox that wrote these files has no Nix, so this runner is the compiler).
+  # TEMPORARY harness (the sandbox that wrote these files has no Nix): print the
+  # nix-generated flake.lock, and re-check the build with the real cargoHash.
   nix:
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 90
@@ -33,42 +18,30 @@ jobs:
       - name: detached HEAD
         run: git switch --detach
       - uses: cachix/install-nix-action@v32
-      - name: build, learn cargoHash, rebuild
+      - name: lock + build
         shell: bash {0}
         run: |
           set +e
           rm -f /tmp/nix.log
           log() { echo "$@" | tee -a /tmp/nix.log; }
-
-          log "== pins =="
-          scripts/check-nix.sh >> /tmp/nix.log 2>&1
-          log "pin exit=$?"
-
           cp flake.lock /tmp/mine.lock
-          rm flake.lock
-          log "== nix flake metadata (regenerates flake.lock) =="
-          nix flake metadata >> /tmp/nix.log 2>&1
-          log "metadata exit=$?"
-          log "== diff: hand-written lock vs nix-generated lock =="
-          diff -u /tmp/mine.lock flake.lock | tee -a /tmp/nix.log
-          log "== nix-generated flake.lock, whole =="
-          cat flake.lock | tee -a /tmp/nix.log
 
-          log "== nix build .# (placeholder cargoHash: expect hash mismatch) =="
+          log "===== generated flake.lock (whole file) ====="
+          nix flake lock --output-lock-file /tmp/generated.lock >> /tmp/nix.log 2>&1
+          log "lock exit=$?"
+          cat /tmp/generated.lock >> /tmp/nix.log
+          log "===== end generated flake.lock ====="
+          log "===== diff mine -> generated ====="
+          diff -u /tmp/mine.lock /tmp/generated.lock | tee -a /tmp/nix.log
+
+          log "===== build with committed lock and real cargoHash ====="
           nix build .# --print-build-logs >> /tmp/nix.log 2>&1
           log "build exit=$?"
-          real="$(grep -oE 'got: *sha256-[A-Za-z0-9+/=]+' /tmp/nix.log | head -1 | sed 's/.*got: *//')"
-          log "revised cargoHash: ${real:-<none>}"
-          if [ -n "$real" ]; then
-            sed -i "s|sha256-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=|$real|" nix/package.nix
-            log "== nix build .# (real cargoHash) =="
-            nix build .# --print-build-logs >> /tmp/nix.log 2>&1
-            log "build2 exit=$?"
-            ./result/bin/uncl --version >> /tmp/nix.log 2>&1
-            log "version exit=$?"
-            ./result/bin/uncl --doctor >> /tmp/nix.log 2>&1
-            log "doctor exit=$?"
-          fi
+          ./result/bin/uncl --version >> /tmp/nix.log 2>&1
+          log "version exit=$?"
+          log "===== nix flake check ====="
+          nix flake check --keep-going >> /tmp/nix.log 2>&1
+          log "flake check exit=$?"
       - name: post the log as a check run
         if: always()
         shell: bash {0}

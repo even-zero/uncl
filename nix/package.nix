@@ -27,7 +27,7 @@ rustPlatform.buildRustPackage (finalAttrs: {
     hash = "sha256-3fgbpQ/QyhnbtK+al+zKIkj3zByWM4X5gMiVyu2XSh0=";
   };
 
-  cargoHash = "sha256-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=";
+  cargoHash = "sha256-tB0y1i+f9J2FRr48gITI2VH5yD9HOutroOU+38yadco=";
 
   # `cargo test --all-targets` runs in the sandbox as part of the build (the
   # suite is hermetic: temp files and pure logic, no terminal, no network). The
