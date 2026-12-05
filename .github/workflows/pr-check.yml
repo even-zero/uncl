@@ -30,9 +30,14 @@ jobs:
           nix run nixpkgs#nixfmt -- --strict flake.nix 2>>/tmp/nix.log | tee -a /tmp/nix.log
           log "===== nixfmt(nix/package.nix) ====="
           nix run nixpkgs#nixfmt -- --strict nix/package.nix 2>>/tmp/nix.log | tee -a /tmp/nix.log
-          run "eval darwin aarch64" nix eval --raw .#packages.aarch64-darwin.default.version
-          run "eval darwin x86_64" nix eval --raw .#packages.x86_64-darwin.default.version
-          run "eval linux aarch64" nix eval --raw .#packages.aarch64-linux.default.version
+          run "eval darwin aarch64" nix eval --raw .#packages.aarch64-darwin.default.drvPath
+          run "eval linux aarch64" nix eval --raw .#packages.aarch64-linux.default.drvPath
+          run "eval linux x86_64" nix eval --raw .#packages.x86_64-linux.default.drvPath
+          run "nix fmt --check again" nix fmt -- --check flake.nix nix/package.nix
+          log "== nix flake show --all-systems =="
+          nix flake show --all-systems >> /tmp/nix.log 2>&1
+          log "flake show all exit=$?"
+          git status --short | tee -a /tmp/nix.log
           log "OVERALL=$code"
           echo "$code" > /tmp/code
           exit $code

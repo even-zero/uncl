@@ -7,10 +7,12 @@
       nixpkgs,
     }:
     let
+      # x86_64-darwin is not here: nixos-unstable (26.11) dropped it, and
+      # `legacyPackages.x86_64-darwin` is now an evaluation error. Intel Macs
+      # can still install the prebuilt archive attached to each release.
       systems = [
         "x86_64-linux"
         "aarch64-linux"
-        "x86_64-darwin"
         "aarch64-darwin"
       ];
       forAllSystems = nixpkgs.lib.genAttrs systems;

@@ -17,7 +17,9 @@ nix build .#uncl && ./result/bin/uncl --version
 ```
 
 The flake builds the same derivation as nixpkgs, on `x86_64-linux`,
-`aarch64-linux`, `x86_64-darwin` and `aarch64-darwin`.
+`aarch64-linux` and `aarch64-darwin`. `x86_64-darwin` is left out on purpose:
+current nixpkgs dropped Intel macOS support (the prebuilt release archive is
+still there for those machines).
 
 With a NixOS or home-manager configuration and flakes enabled:
 
