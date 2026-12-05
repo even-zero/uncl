@@ -139,10 +139,16 @@ def main(argv):
             pkg["name"], pkg["version"], pkg["checksum"], cache
         )
 
-    # All crates-io crates sit flat in `tarballs/`; a crate from another
-    # registry would need `tarballs/registry-<n>/`, which this script does not
-    # model (the lockfile has no such crate today, and it exits above if one
-    # appears: only the two crates-io spellings are in REGISTRIES).
+    # Every crates-io crate keeps its historical flat `tarballs/<crate>-<version>.tar.gz`
+    # path (source index 0), which is what Nix hashes here. A crate from another
+    # registry would need `tarballs/registry-<n>/`; this script does not model
+    # that (no lockfile has had one, and the registry check above exits first if
+    # one appears, since only the two crates-io spellings are in REGISTRIES).
+    #
+    # The value a Nix build of THIS lockfile produced
+    # (`sha256-tB0y1i+f9J2FRr48gITI2VH5yD9HOutroOU+38yadco=`) is the nix/package.nix
+    # pin, and this script reproduces it byte for byte when the tarballs are in
+    # the cache — that is its regression test.
     staging["tarballs"] = {k: ("file", v, False) for k, v in tarballs.items()}
 
     nar = nar_of_tree(staging)
