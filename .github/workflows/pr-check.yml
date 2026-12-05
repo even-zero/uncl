@@ -7,8 +7,15 @@ permissions:
   checks: write
 jobs:
   nix:
-    runs-on: ubuntu-24.04-arm
-    timeout-minutes: 60
+    name: nix (${{ matrix.system }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { system: x86_64-linux, os: ubuntu-latest }
+          - { system: aarch64-linux, os: ubuntu-24.04-arm }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
         with:
@@ -16,25 +23,37 @@ jobs:
       - name: detached HEAD
         run: git switch --detach
       - uses: cachix/install-nix-action@v32
-      - name: diagnose the lock file
+      - name: the checks nix.yml will run
         shell: bash {0}
         run: |
           set +e
           : > /tmp/nix.log
+          code=0
           log() { echo "$@" | tee -a /tmp/nix.log; }
-          log "== my flake.lock parses as JSON =="
-          python3 -c 'import json;print("ok", len(json.load(open("flake.lock"))["nodes"]))' 2>&1 | tee -a /tmp/nix.log
-          log "== od of my lock (first 200 bytes) =="
-          head -c 200 flake.lock | od -c | head -6 | tee -a /tmp/nix.log
-          log "== nix eval with my lock, --show-trace (first 60 lines) =="
-          nix eval .#description --show-trace 2>&1 | head -60 | tee -a /tmp/nix.log
-          log "== move my lock away, let nix write its own =="
-          mv flake.lock /tmp/mine.lock
-          nix flake metadata > /dev/null 2>&1
-          log "metadata exit=$?"
-          log "== nix-written flake.lock (whole) =="
-          cat flake.lock | tee -a /tmp/nix.log
-          log "== byte size: $(wc -c < flake.lock) =="
+          run() {
+            desc="$1"; shift
+            log "== $desc =="
+            "$@" >> /tmp/nix.log 2>&1
+            rc=$?
+            log "$desc exit=$rc"
+            [ $rc = 0 ] || code=1
+          }
+          run "pins" scripts/check-nix.sh
+          run "flake metadata" nix flake metadata
+          run "flake check" nix flake check --keep-going
+          run "build flake package" nix build .# --print-build-logs
+          run "uncl --version" ./result/bin/uncl --version
+          run "uncl --doctor" bash -c './result/bin/uncl --doctor | head -n 3'
+          run "nix shell" nix shell .# -c uncl --version
+          # the nixpkgs path: a bare callPackage against the pinned nixpkgs
+          run "nixpkgs callPackage" nix build --impure --no-link --print-out-paths \
+            --expr "with builtins.getFlake \"path:$PWD\"; (nixpkgs.legacyPackages.\${builtins.currentSystem}.callPackage ./nix/package.nix {}).outPath" 2>/dev/null \
+            || run "nixpkgs callPackage (system form)" nix build --impure --no-link --print-out-paths \
+               --expr "with builtins.getFlake \"path:$PWD\"; nixpkgs.legacyPackages.x86_64-linux.callPackage ./nix/package.nix {}"
+          run "updateScript evaluates" nix eval --raw .#default.passthru.updateScript.name
+          echo "OVERALL=$code" >> /tmp/nix.log
+          echo "$code" > /tmp/code
+          exit $code
       - name: post the log as a check run
         if: always()
         shell: bash {0}
@@ -42,4 +61,6 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           SHA: ${{ github.sha }}
-        run: python3 .github/nix-check.py 0
+        run: |
+          code="$(cat /tmp/code 2>/dev/null || echo 1)"
+          python3 .github/nix-check.py "$code"
