@@ -1,2 +1,7 @@
 /target
 __pycache__/
+
+# local scratch: a nixpkgs checkout and its patch, made by
+# scripts/prepare-nixpkgs-pr.sh (the patch is regenerated on demand)
+/nixpkgs-pr/
+/nixpkgs-uncl-*.patch
