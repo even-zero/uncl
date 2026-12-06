@@ -1,36 +1,39 @@
 #!/usr/bin/env bash
 # Assemble the nixpkgs pull request for uncl from the files in this repository.
 #
-#   scripts/prepare-nixpkgs-pr.sh --fork <your-github-user> [--dir ../nixpkgs]
-#                                 [--maintainer surajsharma]
+#   scripts/prepare-nixpkgs-pr.sh --fork <your-github-user>
+#                                 [--maintainer <handle>] [--dir ../nixpkgs]
 #
-# The nixpkgs package is nix/package.nix, byte for byte, built from the release
-# tag whose version it declares. It ships with `maintainers = [ ];` — the
-# maintainer commit is only made when that line names the handle, because an
-# entry nobody references is rejected by nixpkgs-vet. Add the handle in
-# nix/package.nix first (with the author's GitHub id, 5298624 for surajsharma),
-# then run this. Nothing is pushed for you.
+# nix/package.nix is copied to pkgs/by-name/un/uncl/package.nix with one
+# deliberate difference: meta.maintainers names the maintainer. The repository
+# file ships `maintainers = [ ];` because the flake builds against a nixpkgs
+# that does not know the handle yet, and `lib.maintainers.<unknown>` is an
+# evaluation error; nixpkgs requires a maintainer for a new package, so the
+# copy is where it is named.
+#
+# The branch is two commits, in the order nixpkgs' CONTRIBUTING.md asks for
+# (the maintainer entry first, then the package):
+#
+#   1. `maintainers: add <handle>` — maintainers/maintainer-list.nix, sorted
+#      inside the keep-sorted block
+#   2. `uncl: init at <version>` — pkgs/by-name/un/uncl/package.nix
 #
 # It clones (or reuses) your nixpkgs fork at ../nixpkgs, syncs it with upstream
-# master, copies nix/package.nix to pkgs/by-name/un/uncl/package.nix, optionally
-# registers you in maintainers/maintainer-list.nix (only if the package's meta
-# names you), commits exactly the changes a PR should contain, and prints the
-# push + PR commands. Nothing is pushed for you.
-#
-# Re-running is safe: with no upstream changes and nothing to sync, it says so.
+# master, writes those commits, and prints the push + PR commands. Nothing is
+# pushed for you, and re-running is safe.
 set -euo pipefail
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 fork=""
 dir="$root/../nixpkgs"
-maintainer=""
+maintainer="surajsharma"
 
 while (($# > 0)); do
   case "$1" in
     --fork) fork="${2:?--fork needs a GitHub user}"; shift 2 ;;
-    --dir) dir="${2:?--dir needs a path}"; shift 2 ;;
     --maintainer) maintainer="${2:?--maintainer needs a handle}"; shift 2 ;;
-    -h|--help) sed -n '2,14p' "$0"; exit 0 ;;
+    --dir) dir="${2:?--dir needs a path}"; shift 2 ;;
+    -h|--help) sed -n '2,23p' "$0"; exit 0 ;;
     *) echo "unknown option: $1" >&2; exit 1 ;;
   esac
 done
@@ -38,10 +41,15 @@ done
 [[ -n "$fork" ]] || { echo "missing --fork <your-github-user>" >&2; exit 1; }
 
 pkg_src="$root/nix/package.nix"
-pkg_dst_dir="$dir/pkgs/by-name/un/uncl"
+pkg_rel="pkgs/by-name/un/uncl/package.nix"
 pkg_version="$(sed -n 's/^  version = "\(.*\)";$/\1/p' "$pkg_src")"
 pkg_hash="$(sed -n 's/^    hash = "\(sha256-[^"]*\)";$/\1/p' "$pkg_src")"
 [[ -n "$pkg_version" && -n "$pkg_hash" ]] || { echo "cannot read nix/package.nix" >&2; exit 1; }
+
+commit_as_maintainer() { # <message>
+  git -C "$dir" -c user.name="$maintainer" \
+    -c user.email="$maintainer@users.noreply.github.com" commit -q -m "$1"
+}
 
 if [[ -e "$dir" && ! -d "$dir/.git" ]]; then
   echo "$dir exists but is not a git checkout" >&2
@@ -49,99 +57,97 @@ if [[ -e "$dir" && ! -d "$dir/.git" ]]; then
 fi
 
 if [[ ! -d "$dir" ]]; then
-  echo "cloning your nixpkgs fork to $dir (shallow: 1 build of history is plenty)"
+  echo "cloning your nixpkgs fork to $dir (depth 1: one build's worth of history)"
   git clone --depth=1 "https://github.com/$fork/nixpkgs" "$dir"
-  remote="upstream"
-else
-  remote="$(git -C "$dir" remote | grep -x upstream || true)"
-  if [[ -z "$remote" ]]; then
-    git -C "$dir" remote add upstream https://github.com/NixOS/nixpkgs
-    remote=upstream
-  fi
+  git -C "$dir" remote add upstream https://github.com/NixOS/nixpkgs
+elif ! git -C "$dir" remote | grep -qx upstream; then
+  git -C "$dir" remote add upstream https://github.com/NixOS/nixpkgs
 fi
 
 # Always work from a clean, current base; a half-finished previous run loses.
-echo "syncing with $remote/master"
-git -C "$dir" fetch --depth=1 "$remote" master
-git -C "$dir" checkout -B uncl "$remote/master"
+echo "syncing with upstream/master"
+git -C "$dir" fetch --depth=1 upstream master
+git -C "$dir" checkout -q -B uncl FETCH_HEAD
 
-# Refuse if upstream beat us to it (or published an older version we'd shadow).
-if [[ -e "$pkg_dst_dir" ]]; then
-  if git -C "$dir" cat-file -e "$remote/master:pkgs/by-name/un/uncl/package.nix" 2>/dev/null; then
-    echo "nixpkgs already has pkgs/by-name/un/uncl/package.nix; nothing to do" >&2
-    echo "(to change it, edit the file in $dir and open an update PR instead)" >&2
-    exit 1
-  fi
+if git -C "$dir" cat-file -e "upstream/master:$pkg_rel" 2>/dev/null; then
+  echo "nixpkgs already has $pkg_rel; nothing to do" >&2
+  echo "(to change it, edit that file in $dir and open an update PR instead)" >&2
+  exit 1
 fi
 
-mkdir -p "$pkg_dst_dir"
-cp "$pkg_src" "$pkg_dst_dir/package.nix"
-git -C "$dir" add "pkgs/by-name/un/uncl/package.nix"
-git -C "$dir" commit -m "uncl: init at $pkg_version"
-
-# ── maintainers ──────────────────────────────────────────────────────────────
-# A separate commit, as maintainers/README.md asks. Skipped when the package's
-# meta.maintainers does not name the handle, because nixpkgs would then reject
-# an entry nobody references.
-if [[ -n "$maintainer" ]] && grep -q "maintainers = with lib.maintainers; \[ $maintainer \]" "$pkg_dst_dir/package.nix"; then
-  if grep -qE "^  $maintainer = \{" "$dir/maintainers/maintainer-list.nix"; then
-    echo "maintainers/maintainer-list.nix already has $maintainer"
-  else
-    read -r name email < <(git -C "$root" log -1 --format='%an %ae' 2>/dev/null || echo "$maintainer")
-    github_id="$(curl -fsSL "https://api.github.com/users/$maintainer" | sed -n 's/.*"id": *\([0-9]*\).*/\1/p' | head -n1)"
-    [[ -n "$github_id" ]] || { echo "could not look up the GitHub id of $maintainer" >&2; exit 1; }
-    python3 - "$dir/maintainers/maintainer-list.nix" "$maintainer" "$name" "$email" "$github_id" <<'PY'
-import sys
-path, handle, name, email, github_id = sys.argv[1:]
-with open(path) as f:
-    lines = f.readlines()
+# ── 1. maintainers/maintainer-list.nix ───────────────────────────────────────
+if grep -qE "^  $maintainer = \{" "$dir/maintainers/maintainer-list.nix"; then
+  echo "maintainers/maintainer-list.nix already has $maintainer"
+else
+  user_json="$(curl -fsSL "https://api.github.com/users/$maintainer")" ||
+    { echo "could not look up $maintainer on GitHub" >&2; exit 1; }
+  python3 - "$dir/maintainers/maintainer-list.nix" "$maintainer" "$user_json" <<'PY'
+import json, sys
+path, handle, raw = sys.argv[1], sys.argv[2], sys.argv[3]
+user = json.loads(raw)
 entry = (
     f"  {handle} = {{\n"
-    f'    email = "{email}";\n'
+    f'    email = "{user["id"]}+{handle}@users.noreply.github.com";\n'
     f'    github = "{handle}";\n'
-    f"    githubId = {github_id};\n"
-    f'    name = "{name}";\n'
+    f"    githubId = {user['id']};\n"
+    f'    name = "{user.get("name") or handle}";\n'
     f"  }};\n"
 )
-# keep-sorted block: insert before the first top-level handle that sorts after.
+lines = open(path).readlines()
 start = next(i for i, l in enumerate(lines) if "keep-sorted start" in l)
 end = next(i for i, l in enumerate(lines) if "keep-sorted end" in l)
-insert_at = None
+insert_at = end
 for i in range(start + 1, end):
     l = lines[i]
     if l.startswith("  ") and not l.startswith("   ") and " = {" in l:
-        other = l.strip().split(" = {")[0]
-        if other.lower() > handle.lower():
+        if l.strip().split(" = {")[0].lower() > handle.lower():
             insert_at = i
             break
-if insert_at is None:
-    insert_at = end
 lines.insert(insert_at, entry)
-with open(path, "w") as f:
-    f.writelines(lines)
+open(path, "w").writelines(lines)
 print(f"added {handle} to maintainer-list.nix (sorted insert)")
 PY
-    git -C "$dir" add maintainers/maintainer-list.nix
-    git -C "$dir" commit -m "maintainers: add $maintainer"
-  fi
-elif [[ -n "$maintainer" ]]; then
-  echo "nix/package.nix does not list $maintainer in meta.maintainers; skipping the maintainer commit" >&2
+  git -C "$dir" add maintainers/maintainer-list.nix
+  commit_as_maintainer "maintainers: add $maintainer"
 fi
+
+# ── 2. the package, with the maintainer named ────────────────────────────────
+# The repository copy explains, in comments above the list, why it is empty
+# here; a nixpkgs reviewer does not need that story, so the comment goes and the
+# line is replaced together with it.
+mkdir -p "$dir/$(dirname "$pkg_rel")"
+python3 - "$pkg_src" "$dir/$pkg_rel" "$maintainer" <<'PY'
+import re, sys
+src, dst, handle = sys.argv[1], sys.argv[2], sys.argv[3]
+text = open(src).read()
+block = re.compile(r"(?:[ ]*#[^\n]*\n)*[ ]*maintainers = \[ \];[ ]*\n")
+new, count = block.subn(
+    f"    maintainers = with lib.maintainers; [ {handle} ];\n", text, count=1
+)
+if count != 1:
+    sys.exit("could not put the maintainer into meta.maintainers")
+open(dst, "w").write(new)
+PY
+git -C "$dir" add "$pkg_rel"
+commit_as_maintainer "uncl: init at $pkg_version"
 
 cat <<EOF
 
 ready in $dir on branch uncl:
-$(git -C "$dir" log --oneline "$remote/master"..HEAD | sed 's/^/  /')
+$(git -C "$dir" log --oneline upstream/master..HEAD | sed 's/^/  /')
 
 next, from $dir:
 
-  git push --force-with-lease origin uncl
+  git push origin uncl
   gh pr create --repo NixOS/nixpkgs --head $fork:uncl \\
     --title "uncl: init at $pkg_version" \\
-    --body-file <(scripts from this repo)/nixpkgs-pr-body.sh
+    --body-file <(cd $root && NIXPKGS_MAINTAINER=$maintainer scripts/nixpkgs-pr-body.sh)
 
 before you push, tick what you actually ran:
   nix-build -A uncl && ./result/bin/uncl --version
-  nix run .#uncl -- --version          # from this repository's flake
-  nixpkgs-review pr --post-result <number>   # after the PR exists
+  nix-build lib/tests/maintainers.nix            # the maintainer-list test
+  nixpkgs-review pr --post-result <number>       # after the PR exists
+
+the derivation itself already builds in this repository's CI on x86_64-linux
+and aarch64-linux; the nixpkgs PR's CI re-proves it against nixpkgs' rustc.
 EOF

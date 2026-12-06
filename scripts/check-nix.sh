@@ -19,6 +19,10 @@
 #      build has to find out.
 #   4. `cargoHash` is not the placeholder, and — when the `.crate` files are
 #      already cached — still matches Cargo.lock.
+#   5. If `meta.maintainers` names a handle (the nixpkgs copy does; this file
+#      ships `[ ]` so the flake keeps evaluating), that handle exists in
+#      nixpkgs' maintainers/maintainer-list.nix. An unregistered handle is an
+#      evaluation error, not a warning.
 #
 # `--update-version <v>` rewrites the three version pins this repository owns
 # (Cargo.toml, nix/package.nix and the readme banner) for a release that already
@@ -40,12 +44,16 @@ die() {
   echo "check-nix: $*" >&2
   exit 1
 }
+warn() {
+  printf 'check-nix: warning: %s\n' "$*" >&2
+}
 
 read_version() { sed -n 's/^  version = "\(.*\)";$/\1/p' "$pkg"; }
 read_pname() { sed -n 's/^  pname = "\(.*\)";$/\1/p' "$pkg"; }
 read_src_hash() { sed -n 's/^    hash = "\(sha256-[^"]*\)";$/\1/p' "$pkg"; }
 read_src_rev() { sed -n 's/^    rev = "\([0-9a-f]\{40\}\)";$/\1/p' "$pkg"; }
 read_cargo_hash() { sed -n 's/^  cargoHash = "\(sha256-[^"]*\)";$/\1/p' "$pkg"; }
+read_maintainer() { sed -n 's/^    maintainers = with lib\.maintainers; \[ \([^] ]*\) \];$/\1/p' "$pkg"; }
 digest_of() { # sha256-<base64> -> <base64>
   printf '%s' "${1#sha256-}"
 }
@@ -62,8 +70,31 @@ pname="$(read_pname)"
 [[ -z "$readme_version" || "$readme_version" = "$nix_version" ]] ||
   die "readme.md banner says v$readme_version, $pkg says $nix_version"
 
+# ── maintainers ───────────────────────────────────────────────────────────────
+# The file deliberately ships `maintainers = [ ];`: the flake and the no-flake
+# route build against a pinned nixpkgs that does not know the author yet, and
+# `lib.maintainers.<handle>` for an unregistered handle is an evaluation error.
+# A handle that *is* named must exist in nixpkgs, though, or the package does
+# not evaluate — that is what this checks.
+maintainer="$(read_maintainer)"
+
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
+
+nixpkgs_rev="$(sed -n 's/^ *"rev": "\([0-9a-f]\{40\}\)",$/\1/p' flake.lock | head -n1)"
+if [[ -n "$maintainer" && -n "$nixpkgs_rev" ]]; then
+  if curl -fsSL --retry 2 --max-time 60 \
+      "https://api.github.com/repos/NixOS/nixpkgs/contents/maintainers/maintainer-list.nix?ref=$nixpkgs_rev" \
+      -H 'Accept: application/vnd.github.raw' \
+      -o "$tmp/maintainer-list.nix" 2>/dev/null; then
+    if ! grep -qE "^  $maintainer = \{" "$tmp/maintainer-list.nix"; then
+      die "meta.maintainers names '$maintainer', which is not in nixpkgs'
+  maintainers/maintainer-list.nix at $nixpkgs_rev. The package would not
+  evaluate. The nixpkgs PR adds the entry first (scripts/prepare-nixpkgs-pr.sh);
+  after it merges, the handle exists and the copy in nixpkgs can name it."
+    fi
+  fi
+fi
 
 # ── pin a commit only when no tag can carry this version ────────────────────
 src_rev="$(read_src_rev)"

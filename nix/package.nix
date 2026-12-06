@@ -1,11 +1,11 @@
-# The nixpkgs derivation for uncl, and the single source of truth for both
-#   * flake.nix at the repository root, so `nix run github:even-zero/uncl`
-#     builds exactly what nixpkgs would, and
-#   * the pull request that adds nixpkgs' `pkgs/by-name/un/uncl/package.nix`
-#     (scripts/prepare-nixpkgs-pr.sh copies this file there, verbatim).
+# uncl: a single, toggleable, resizable floating terminal window.
 #
-# Keep it buildable from a bare nixpkgs `callPackage`: only arguments that are
-# top-level attributes in nixpkgs, no fetches of this repository, no `inputs`.
+# This file has two homes: it is packages.default in the upstream flake.nix
+# (https://github.com/even-zero/uncl), and it is what nixpkgs gets as
+# pkgs/by-name/un/uncl/package.nix — the only difference being that nixpkgs'
+# copy names a registered maintainer. Keep it buildable from a bare
+# `callPackage` against any recent nixpkgs: no fetches of the upstream repo, no
+# flake inputs, only top-level nixpkgs attributes as arguments.
 {
   lib,
   stdenv,
@@ -86,9 +86,9 @@ rustPlatform.buildRustPackage (finalAttrs: {
     license = lib.licenses.mit;
     mainProgram = "uncl";
     platforms = lib.platforms.unix;
-    # Empty until the nixpkgs PR adds the author to
-    # maintainers/maintainer-list.nix (a separate, add-only commit);
-    # scripts/prepare-nixpkgs-pr.sh moves both lines together.
+    # The nixpkgs copy names the maintainer here; see docs/nixpkgs.md. It is
+    # empty in this repository so the flake evaluates against a nixpkgs that
+    # does not list the handle yet (`lib.maintainers.<unknown>` is an error).
     maintainers = [ ];
   };
 })

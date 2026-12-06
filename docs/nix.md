@@ -5,15 +5,24 @@ from nixpkgs (`pkgs.uncl`) once [the pull request](nixpkgs.md) is merged.
 
 ## from nixpkgs
 
+After the merge (and, for the *stable* channel and search.nixos.org, after the
+next channel bump — [the timeline](nixpkgs.md#the-timeline)), the usual spellings
+all resolve:
+
+```sh
+nix-shell -p uncl
+nix shell nixpkgs#uncl
+nix profile add nixpkgs#uncl
+```
+
 ```nix
 # configuration.nix / home-manager
 environment.systemPackages = [ pkgs.uncl ];   # home.packages = [ pkgs.uncl ];
 ```
 
-```sh
-nix shell nixpkgs#uncl
-nix profile install nixpkgs#uncl
-```
+Until then they do not: search.nixos.org indexes the nixpkgs channels, so there
+is no way to be listed before the package is merged. The flake below works
+today and is the same derivation the PR adds.
 
 ## from this repository (flake)
 

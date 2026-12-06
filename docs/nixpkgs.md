@@ -1,17 +1,59 @@
 # adding uncl to nixpkgs
 
-"Publishing to NixOS" means one pull request to [NixOS/nixpkgs]: a package in
-nixpkgs is what makes `nix shell nixpkgs#uncl` and
-`environment.systemPackages = [ pkgs.uncl ]` work. Everything the PR needs lives
-in this repository; this page is the runbook. The package itself is
-[`nix/package.nix`](../nix/package.nix), copied verbatim.
+`nix-shell -p uncl`, `pkgs.uncl` in `environment.systemPackages`,
+`nix profile add nixpkgs#uncl`, and a search.nixos.org hit all come from the
+same thing: **a merged package in [NixOS/nixpkgs]** at
+`pkgs/by-name/un/uncl/package.nix`. There is no other way in — search.nixos.org
+indexes the nixpkgs channels themselves, so the package has to be merged, then
+the channels rebuilt.
 
-Scope: a package, nothing else. No NixOS module, no `services.uncl`.
+This page is the runbook from "the files are ready" to "search finds it".
 
-## one-time setup
+The branch is two commits, because nixpkgs asks for exactly that:
 
-You need a fork of nixpkgs and a local Nix (for the verification steps; building
-the files does not need it):
+1. `maintainers: add surajsharma` — the add-only entry in
+   `maintainers/maintainer-list.nix`, first: `meta.maintainers` has to name a
+   registered handle, and an unregistered one is an evaluation error
+2. `uncl: init at 0.1.16` — `pkgs/by-name/un/uncl/package.nix`, which is
+   [`nix/package.nix`](../nix/package.nix) with `meta.maintainers` filled in
+
+The repository's own copy keeps `maintainers = [ ];` on purpose: the flake and
+the no-flake route build against a pinned nixpkgs that does not know the handle
+yet, and `lib.maintainers.surajsharma` there is an evaluation error. Only the
+nixpkgs copy names it — the two files differ in that one line, and
+`scripts/prepare-nixpkgs-pr.sh` produces it.
+
+## the timeline
+
+| step | what happens | what you do |
+| --- | --- | --- |
+| open the PR | two commits on a branch of your nixpkgs fork | below |
+| CI + review | ofborg builds it, a committer reviews; expect a few days to a couple of weeks | answer review; small change requests usually land in the package commit itself |
+| merge | lands on `master` | nothing |
+| `master` channel | Hydra rebuilds `nixpkgs-unstable`, then channels.nixos.org republishes — the window is roughly a day, depending on the build | nothing |
+| **search.nixos.org** | indexes the **stable** channels, not `master`; the package appears there when the next release branch is cut (or if it is backported) | nothing, or ask for a backport |
+| `nix-channel` users | `nix-channel --update` — `nixos-unstable` within a day of merge, `nixos-26.11` only if the release branch got it | `nix-shell -p uncl` |
+
+So, concretely:
+
+* **immediately after merge**, flakes pinned to `master` already resolve
+  `nix profile add nixpkgs#uncl`, but `nix-shell -p uncl` with the *stable*
+  channel and the search page still do not show it;
+* **within about a day** of merge, `nixos-unstable` carries it, so
+  `nix-shell -p uncl` works on unstable;
+* **once the next release is cut** (26.11 → 27.05, or if a committer backports
+  with the `backport release-26.11` label, whichever comes first),
+  `nix-profile` on a stable channel and **search.nixos.org** show it.
+
+Backports matter here: `backport release-26.11` is only handled for people in
+the maintainers team, which you join automatically the first time a maintainer
+entry of yours is merged. So the shortest honest path to a search hit on the
+*current* stable release is: merge, then backport once you can.
+
+## 1. one-time setup
+
+You need a fork of nixpkgs and a local Nix (for the last verification steps:
+the branch itself only needs git, curl and python3):
 
 ```sh
 gh repo fork NixOS/nixpkgs --clone=false
@@ -19,96 +61,90 @@ gh repo fork NixOS/nixpkgs --clone=false
 
 Contributing to nixpkgs as a person is a requirement of their
 [automation/AI policy][ai]: the PR must be reviewed, understood and owned by
-you before it goes out.
+you before it goes out, and non-trivial automation used to produce it has to be
+disclosed in the PR text.
 
-Do the work on a normal branch of your fork (named `uncl` below), not `master`.
-
-## 1. build the PR
+## 2. build the branch
 
 ```sh
-scripts/prepare-nixpkgs-pr.sh --fork <you> --maintainer surajsharma
+scripts/prepare-nixpkgs-pr.sh --fork <you>          # --maintainer surajsharma is the default
 ```
 
-It clones (or reuses) `../nixpkgs`, syncs with `NixOS/nixpkgs` master, copies
-`nix/package.nix` to `pkgs/by-name/un/uncl/package.nix`, and — when
-`meta.maintainers` names you — adds you to `maintainers/maintainer-list.nix` in
-its own `maintainers: add <handle>` commit, sorted the way `keep-sorted`
-expects. Nothing is pushed.
+That clones (or reuses) `../nixpkgs`, syncs with `NixOS/nixpkgs` master, writes
+the two commits above, and prints the push + PR commands. It refuses if nixpkgs
+already has the package (someone beat us to it). Nothing is pushed for you.
 
-`nix/package.nix` ships with `maintainers = [ ];` until that step is done: an
-entry in `maintainer-list.nix` that no package references is rejected, so the
-two lines move together. The script warns if the handle is missing from the
-package.
-
-## 2. verify (needs a Nix with the sandbox enabled)
+## 3. verify (a Nix with the sandbox enabled)
 
 ```sh
 cd ../nixpkgs
 nix-build -A uncl && ./result/bin/uncl --version   # prints "uncl 0.1.16"
-nix build .#uncl && ./result/bin/uncl --doctor     # optional smoke test
+nix-build lib/tests/maintainers.nix                # the maintainer-list test
+nix run .#uncl -- --version                        # same derivation, from here
 ```
 
 The two hashes are already derived from the tag and the lockfile by
-`scripts/check-nix.sh`; a build here is the proof Nix agrees with that
-arithmetic. If a `cargoHash` mismatch is reported *and* `Cargo.lock` changed
-since the pin, run `scripts/check-nix.sh --update-version <version>` in this
-repository instead of pasting a hash into the fork.
+`scripts/check-nix.sh`; the build above is the proof Nix agrees with that
+arithmetic. The same derivation already builds in this repository's CI on
+x86_64-linux and aarch64-linux (`.github/workflows/nix.yml`, and `pr-check` for
+the branch), including `versionCheckHook` running `uncl --version`.
 
-Once the PR exists, `nixpkgs-review pr <number> --post-result` builds it on
-x86_64-linux and cross-checks darwin; `nix run github:even-zero/uncl --
---version` builds the same derivation from this repository's flake.
-
-## 3. open it
+## 4. open it
 
 ```sh
 git push --force-with-lease origin uncl
-NIXPKGS_MAINTAINER=surajsharma ../uncl/scripts/nixpkgs-pr-body.sh > /tmp/uncl-pr.md
 gh pr create --repo NixOS/nixpkgs --head <you>:uncl \
-  --title "uncl: init at 0.1.16" --body-file /tmp/uncl-pr.md
+  --title "uncl: init at 0.1.16" --body-file <(scripts/nixpkgs-pr-body.sh)
 ```
 
-Tick only the boxes you actually ran in the body, and follow nixpkgs'
-[automation/AI policy][ai]: every contribution needs a responsible person in the
-loop, and non-trivial automation has to be disclosed (in the PR text, and with an
-`Assisted-by:` trailer if it produced commit content).
+Tick only the boxes you actually ran in the body, and disclose automation per
+the [AI policy][ai].
+
+Once it exists, `nixpkgs-review pr <number> --post-result` builds it on the
+review machines — worth running yourself before a reviewer asks.
 
 <details>
 <summary>if a maintainer asks for changes</summary>
 
-Change `nix/package.nix` **in this repository first**, keep
-`scripts/check-nix.sh` green, then copy it into the fork
-(`cp nix/package.nix ../nixpkgs/pkgs/by-name/un/uncl/package.nix`) and fold the
-change into the `uncl: init at …` commit. The upstream file and the nixpkgs file
-staying byte-identical is the point.
+Change `nix/package.nix` **in this repository first** (a comment that only
+makes sense upstream is a hint the change belongs in the docs instead), keep
+`scripts/check-nix.sh` green, then re-run
+`scripts/prepare-nixpkgs-pr.sh --fork <you>` — it rewrites the branch from the
+current file, so the fork never carries a second copy that drifts.
+
+Merging is squash-or-rebase by nixpkgs' bots; commit hygiene only has to hold
+at review time, so `git commit --amend` / `git rebase -i` before pushing is
+normal.
 </details>
 
 ## what a reviewer will look at
 
 * `pkgs/by-name/un/uncl/package.nix` — a `rustPlatform.buildRustPackage`:
-  * `src = fetchFromGitHub { tag = "v${version}"; }` — the release tag
+  * `src = fetchFromGitHub { tag = "v0.1.16"; }` — the release tag
   * `cargoHash` — fixed-output, moves only with `Cargo.lock`
-  * tests run in the sandbox during the build (the suite is hermetic), plus
-    `versionCheckHook`
+  * the crate's tests run in the sandbox during the build (the suite is
+    hermetic), plus `versionCheckHook`
   * `makeBinaryWrapper` puts `wl-clipboard`, `xclip`, `xsel` and `xdg-utils` on
     the wrapped binary's `PATH`: uncl shells out to them for copy/paste and for
     clicking links, and a review machine has none of them
   * `passthru.updateScript = nix-update-script { }` — after this merges,
-    `r-ryantm` bumps `version` (tag `v${version}`) and `src.hash` on its own
-  * `meta.platforms = lib.platforms.unix` — Windows would need a different
-    package, and nixpkgs does not ship Windows software
+    `r-ryantm` bumps `version` and `src.hash` on its own when `v<version>` tags
+    appear
+  * `meta.platforms = lib.platforms.unix`; Windows is not nixpkgs' business
 * `maintainers/maintainer-list.nix` — an add-only commit, per
-  `maintainers/README.md`.
+  `maintainers/README.md`
 
 ## after it merges
 
-* new tags are picked up by `r-ryantm`; a release that moved `Cargo.lock` needs
-  the `cargoHash` refreshed (a build log has the value, or
-  `scripts/cargo-deps-hash.py` computes it).
-* keep this repository's `nix/package.nix` byte-identical to
-  `pkgs/by-name/un/uncl/package.nix`; `scripts/check-nix.sh` cannot see the
-  nixpkgs copy, so the PR review is where drift is caught.
+* new tags are picked up by `r-ryantm`; a release that moved `Cargo.lock`
+  needs `cargoHash` refreshed (a build log has the value, or
+  `scripts/cargo-deps-hash.py` computes it)
+* keep this repository's `nix/package.nix` and
+  `pkgs/by-name/un/uncl/package.nix` in step — they differ only in
+  `meta.maintainers` — and let `scripts/prepare-nixpkgs-pr.sh` be what writes
+  the nixpkgs side, so there is one place to edit
 * the flake (`nix run github:even-zero/uncl`) keeps working independently of
-  nixpkgs — useful for unreleased builds.
+  nixpkgs, which is handy for unreleased builds between merges
 
 [nixpkgs]: https://github.com/NixOS/nixpkgs
 [ai]: https://github.com/NixOS/nixpkgs/blob/master/CONTRIBUTING.md#automationai-policy

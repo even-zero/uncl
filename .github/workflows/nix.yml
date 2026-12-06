@@ -50,9 +50,10 @@ jobs:
           set -o pipefail
           if ! scripts/check-nix.sh; then
             code=$?
-            # 2 means the release tag could not be fetched (offline/outage).
+            # 2 means a pin could not be checked at all (offline/outage), not
+            # that it is wrong.
             if [ "$code" = 2 ]; then
-              echo "::warning::could not verify the source hash (network)"
+              echo "::warning::could not check every pin (offline? see the log)"
               exit 0
             fi
             exit "$code"

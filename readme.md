@@ -74,9 +74,22 @@ nix run github:even-zero/uncl
 nix profile install github:even-zero/uncl
 ```
 
-uncl is headed for `pkgs.uncl` in nixpkgs; see [`docs/nix.md`](docs/nix.md) for
-the flake, NixOS/home-manager snippets, and the pull request that adds it to
-nixpkgs.
+uncl is headed for `pkgs.uncl` in nixpkgs, which is what puts `nix-shell -p
+uncl`, `nix profile add nixpkgs#uncl` and a search.nixos.org hit in reach:
+
+```sh
+nix-shell -p uncl
+nix profile add nixpkgs#uncl
+```
+
+```nix
+environment.systemPackages = [ pkgs.uncl ];   # or home.packages
+```
+
+[`docs/nixpkgs.md`](docs/nixpkgs.md) is the PR runbook and
+[the timeline](docs/nixpkgs.md#the-timeline) of when the merge shows up in a
+channel and in search; [`docs/nix.md`](docs/nix.md) covers the flake above and
+how the two hashes are kept honest.
 
 ## auto load with shell
 
