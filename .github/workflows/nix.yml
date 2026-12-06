@@ -1,0 +1,96 @@
+name: nix
+
+# Validates the packaging that lets `nix run github:even-zero/uncl` and, after
+# the nixpkgs PR lands, `pkgs.uncl` work:
+#
+#   pin   - no Nix needed: Cargo.toml and nix/package.nix agree, and the
+#           pinned src hash is the NAR hash of the v<version> tag's tarball.
+#   build - nix build, the binary's --version, and --doctor's report.
+#
+# `dev` and `master` get the builds; other branches get only `pin`, so working
+# branches never queue behind a Nix build. Run the builds on any branch by
+# triggering this workflow by hand.
+
+on:
+  push:
+    branches: [dev, master]
+    paths:
+      - Cargo.toml
+      - Cargo.lock
+      - nix/**
+      - flake.nix
+      - flake.lock
+      - scripts/check-nix.sh
+      - scripts/nar-hash.py
+      - scripts/cargo-deps-hash.py
+      - .github/workflows/nix.yml
+  workflow_dispatch:
+    inputs:
+      build:
+        description: Run the Nix builds on this branch too
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: nix-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  pin:
+    name: pins
+    runs-on: ubuntu-22.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Versions and source hash
+        run: |
+          set -o pipefail
+          if ! scripts/check-nix.sh; then
+            code=$?
+            # 2 means a pin could not be checked at all (offline/outage), not
+            # that it is wrong.
+            if [ "$code" = 2 ]; then
+              echo "::warning::could not check every pin (offline? see the log)"
+              exit 0
+            fi
+            exit "$code"
+          fi
+
+  build:
+    name: build (${{ matrix.system }})
+    if: >-
+      (github.event_name == 'workflow_dispatch' && inputs.build)
+      || github.ref == 'refs/heads/dev'
+      || github.ref == 'refs/heads/master'
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { system: x86_64-linux, os: ubuntu-latest }
+          # free for public repositories; native arm64, no emulation
+          - { system: aarch64-linux, os: ubuntu-24.04-arm }
+    steps:
+      # a shallow clone makes `nix flake metadata` choke on a null revCount
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: cachix/install-nix-action@v32
+      - name: Build the flake's package
+        run: nix build .# --print-build-logs
+      - name: The binary runs and knows its version
+        run: |
+          set -euo pipefail
+          version="$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -n1)"
+          ./result/bin/uncl --version | tee /tmp/version
+          grep -qx "uncl $version" /tmp/version
+      - name: --doctor reports this platform
+        run: ./result/bin/uncl --doctor | tee /tmp/doctor
+      - name: A shell with uncl on PATH
+        run: |
+          set -euo pipefail
+          nix shell .# -c uncl --version
