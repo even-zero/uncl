@@ -98,6 +98,19 @@ It asserts the branch is two commits in nixpkgs' order and that
 `meta.maintainers` — so what nixpkgs builds is literally the derivation this
 repository's `nix build` already produced.
 
+Without the script (already-prepared branch as a patch, git only — added to the
+fork, never to a clone of upstream):
+
+```sh
+git am /path/to/uncl/nixpkgs-uncl-<version>.patch
+git remote add fork https://github.com/<you>/nixpkgs   # if not there yet
+git push fork uncl
+```
+
+The patch is a local artifact: `git -C ../nixpkgs format-patch upstream/master`
+regenerates it from the branch, and it is gitignored so a stale copy cannot
+ride along with a release.
+
 ## 3. verify (a Nix with the sandbox enabled)
 
 ```sh
