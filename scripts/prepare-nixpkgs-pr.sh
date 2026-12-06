@@ -18,9 +18,15 @@
 #      inside the keep-sorted block
 #   2. `uncl: init at <version>` — pkgs/by-name/un/uncl/package.nix
 #
-# It clones (or reuses) your nixpkgs fork at ../nixpkgs, syncs it with upstream
-# master, writes those commits, and prints the push + PR commands. Nothing is
-# pushed for you, and re-running is safe.
+# It works in ../nixpkgs (or --dir), syncing with upstream master, writes those
+# commits, and prints the push + PR commands. Nothing is pushed for you, and
+# re-running is safe.
+#
+# ../nixpkgs does not have to be your fork: any nixpkgs clone does. If the
+# checkout has no remote owned by --fork, one named `fork` is added, and the
+# branch is told to push there (`branch.uncl.remote = fork`), so `git push
+# origin uncl` and the printed `gh pr create --head <fork>:uncl` cannot end up
+# at two different places — and nobody pushes at NixOS/nixpkgs by accident.
 set -euo pipefail
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -57,11 +63,37 @@ if [[ -e "$dir" && ! -d "$dir/.git" ]]; then
 fi
 
 if [[ ! -d "$dir" ]]; then
-  echo "cloning your nixpkgs fork to $dir (depth 1: one build's worth of history)"
-  git clone --depth=1 "https://github.com/$fork/nixpkgs" "$dir"
+  echo "cloning upstream nixpkgs to $dir (shallow, one build's worth of history)"
+  git clone --depth=1 https://github.com/NixOS/nixpkgs "$dir"
+fi
+
+if ! git -C "$dir" remote | grep -qx upstream; then
   git -C "$dir" remote add upstream https://github.com/NixOS/nixpkgs
-elif ! git -C "$dir" remote | grep -qx upstream; then
-  git -C "$dir" remote add upstream https://github.com/NixOS/nixpkgs
+fi
+
+# Push destination. `git remote get-url` on a missing remote fails, so this is a
+# plain test, not a pattern to hand-tune per checkout.
+push_remote=""
+while read -r name; do
+  url="$(git -C "$dir" remote get-url "$name")" || continue
+  case "${url,,}" in
+    *github.com[:/]"$fork"/nixpkgs*) push_remote="$name" ;;
+  esac
+done < <(git -C "$dir" remote)
+if [[ -z "$push_remote" ]]; then
+  push_remote="fork"
+  git -C "$dir" remote add fork "https://github.com/$fork/nixpkgs"
+  echo "added remote 'fork' -> https://github.com/$fork/nixpkgs"
+fi
+# The branch's own push destination, so a bare `git push` cannot land on
+# NixOS/nixpkgs. `origin` is whatever the checkout had — in a clone of upstream
+# that is NixOS/nixpkgs itself, which is exactly the accident to avoid.
+git -C "$dir" config "branch.uncl.remote" "$push_remote"
+git -C "$dir" config "branch.uncl.merge" refs/heads/uncl
+if [[ "$push_remote" = origin ]]; then
+  push_cmd="git push origin uncl"
+else
+  push_cmd="git push $push_remote uncl"
 fi
 
 # Always work from a clean, current base; a half-finished previous run loses.
@@ -136,17 +168,26 @@ cat <<EOF
 ready in $dir on branch uncl:
 $(git -C "$dir" log --oneline upstream/master..HEAD | sed 's/^/  /')
 
-next, from $dir:
+no fork yet? the token has to be one that can create repositories, because a
+fork is a repository:
 
-  git push origin uncl
+  gh repo fork NixOS/nixpkgs --clone=false     # creates $fork/nixpkgs
+
+then, from $dir (pushes $push_remote only; never NixOS/nixpkgs):
+
+  $push_cmd
   gh pr create --repo NixOS/nixpkgs --head $fork:uncl \\
     --title "uncl: init at $pkg_version" \\
     --body-file <(cd $root && NIXPKGS_MAINTAINER=$maintainer scripts/nixpkgs-pr-body.sh)
 
-before you push, tick what you actually ran:
+after it exists, have the reviewer machines build it (this is what a committer
+asks for first, and it posts a check to the PR):
+
+  nixpkgs-review pr <number> --post-result
+
+before you push, tick what you actually ran in the body:
   nix-build -A uncl && ./result/bin/uncl --version
   nix-build lib/tests/maintainers.nix            # the maintainer-list test
-  nixpkgs-review pr --post-result <number>       # after the PR exists
 
 the derivation itself already builds in this repository's CI on x86_64-linux
 and aarch64-linux; the nixpkgs PR's CI re-proves it against nixpkgs' rustc.

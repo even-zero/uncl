@@ -5,6 +5,10 @@ name: nix
 #
 #   pin   - no Nix needed: Cargo.toml and nix/package.nix agree, and the
 #           pinned src hash is the NAR hash of the v<version> tag's tarball.
+#   copy  - the nixpkgs pull request generated from this tree is exactly
+#           nix/package.nix plus a registered maintainer (the branch that
+#           scripts/prepare-nixpkgs-pr.sh pushes), so the package in nixpkgs
+#           cannot drift from the one the flake builds here.
 #   build - nix build, the binary's --version, and --doctor's report.
 #
 # `dev` and `master` get the builds; other branches get only `pin`, so working
@@ -21,6 +25,8 @@ on:
       - flake.nix
       - flake.lock
       - scripts/check-nix.sh
+      - scripts/check-nixpkgs-copy.sh
+      - scripts/prepare-nixpkgs-pr.sh
       - scripts/nar-hash.py
       - scripts/cargo-deps-hash.py
       - .github/workflows/nix.yml
@@ -54,6 +60,25 @@ jobs:
             # that it is wrong.
             if [ "$code" = 2 ]; then
               echo "::warning::could not check every pin (offline? see the log)"
+              exit 0
+            fi
+            exit "$code"
+          fi
+
+  copy:
+    name: nixpkgs copy
+    runs-on: ubuntu-22.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: The generated nixpkgs branch
+        run: |
+          set -o pipefail
+          if ! scripts/check-nixpkgs-copy.sh --dir "$RUNNER_TEMP/nixpkgs"; then
+            code=$?
+            # 2 is "could not check" (a clone that failed, an outage).
+            if [ "$code" = 2 ]; then
+              echo "::warning::could not assemble the nixpkgs branch (offline?)"
               exit 0
             fi
             exit "$code"

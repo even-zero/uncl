@@ -1,7 +1,7 @@
 name: pr-check
 on:
   push:
-    branches: ['arena/6895b8ad-uncl']
+    branches: ['arena/a7919d46-uncl', 'arena/6895b8ad-uncl']
 permissions:
   contents: read
   checks: write
@@ -52,3 +52,12 @@ jobs:
           SHA: ${{ github.sha }}
           LEG: ${{ matrix.system }}
         run: python3 .github/nix-check.py "$(cat /tmp/code 2>/dev/null || echo 1)"
+
+  copy:
+    name: nixpkgs copy
+    runs-on: ubuntu-22.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: the branch the nixpkgs PR is opened from
+        run: scripts/check-nixpkgs-copy.sh --dir "$RUNNER_TEMP/nixpkgs"
