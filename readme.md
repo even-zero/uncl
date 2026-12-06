@@ -91,6 +91,13 @@ environment.systemPackages = [ pkgs.uncl ];   # or home.packages
 channel and in search; [`docs/nix.md`](docs/nix.md) covers the flake above and
 how the two hashes are kept honest.
 
+the branch that runbook opens is generated, not hand-maintained:
+`scripts/prepare-nixpkgs-pr.sh --fork <you>` writes nixpkgs' maintainer entry
+and the package, and `scripts/check-nixpkgs-copy.sh` proves the package is
+[`nix/package.nix`](nix/package.nix) changed only in `meta.maintainers` (CI's
+`copy` job runs it). the fork and the push need a GitHub login that can create
+repositories, so they are the one step that has to run as you.
+
 ## auto load with shell
 
 to auto-load uncl with your shell, add the following snippet to your `.{shell}rc`.

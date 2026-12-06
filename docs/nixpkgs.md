@@ -59,6 +59,14 @@ the branch itself only needs git, curl and python3):
 gh repo fork NixOS/nixpkgs --clone=false
 ```
 
+That one command needs a GitHub credential that can **create repositories**: a
+fork is a repository, and a token scoped to a single repository (the kind an
+agent sandbox usually gets) answers `403 Resource not accessible by integration`
+to both the fork and a push at `NixOS/nixpkgs`. Nixpkgs itself never grants a
+non-maintainer push access, so a token that can only write to
+`even-zero/uncl` cannot open this PR — do the fork and the push from a machine
+logged in as you (`gh auth login`).
+
 Contributing to nixpkgs as a person is a requirement of their
 [automation/AI policy][ai]: the PR must be reviewed, understood and owned by
 you before it goes out, and non-trivial automation used to produce it has to be
@@ -70,9 +78,25 @@ disclosed in the PR text.
 scripts/prepare-nixpkgs-pr.sh --fork <you>          # --maintainer surajsharma is the default
 ```
 
-That clones (or reuses) `../nixpkgs`, syncs with `NixOS/nixpkgs` master, writes
-the two commits above, and prints the push + PR commands. It refuses if nixpkgs
-already has the package (someone beat us to it). Nothing is pushed for you.
+That works in `../nixpkgs` — your fork, or a plain upstream clone; both are
+fine — syncs with `NixOS/nixpkgs` master, writes the two commits above, and
+prints the push + PR commands. In a clone of upstream it adds a `fork` remote
+and points the branch's push at it, so `git push` cannot land on
+`NixOS/nixpkgs` by accident. It refuses if nixpkgs already has the package
+(someone beat us to it). Nothing is pushed for you.
+
+To prove the result before pushing — the same check CI runs as the `copy` job —
+use:
+
+```sh
+scripts/check-nixpkgs-copy.sh            # clones a sparse nixpkgs into a tmpdir
+scripts/check-nixpkgs-copy.sh --dir ../nixpkgs   # or reuse a checkout
+```
+
+It asserts the branch is two commits in nixpkgs' order and that
+`pkgs/by-name/un/uncl/package.nix` is `nix/package.nix` changed *only* in
+`meta.maintainers` — so what nixpkgs builds is literally the derivation this
+repository's `nix build` already produced.
 
 ## 3. verify (a Nix with the sandbox enabled)
 
@@ -91,10 +115,14 @@ the branch), including `versionCheckHook` running `uncl --version`.
 
 ## 4. open it
 
+From `../nixpkgs` (the prep script prints exactly this, with the remote name and
+`--head` it configured):
+
 ```sh
-git push --force-with-lease origin uncl
+git push fork uncl          # or `git push origin uncl` if ../nixpkgs is the fork
 gh pr create --repo NixOS/nixpkgs --head <you>:uncl \
-  --title "uncl: init at 0.1.16" --body-file <(scripts/nixpkgs-pr-body.sh)
+  --title "uncl: init at 0.1.16" \
+  --body-file <(cd ../uncl && NIXPKGS_MAINTAINER=<you> scripts/nixpkgs-pr-body.sh)
 ```
 
 Tick only the boxes you actually ran in the body, and disclose automation per
